@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
+import com.ios27.island.IslandApplication
 import com.ios27.island.hardware.SystemTorchMonitor
 import com.ios27.island.stash.IslandDragController
 import com.ios27.island.stash.IslandStashRepository
@@ -221,6 +222,7 @@ class IslandOverlayService : AccessibilityService() {
             observeConfigAndTimers()
         } catch (error: Exception) {
             serviceConnected = false
+            IslandApplication.recordFailure(applicationContext, "accessibility-service-init", error)
             Log.e(TAG, "Unable to initialize Dynamic Island accessibility service", error)
         }
     }
@@ -280,6 +282,7 @@ class IslandOverlayService : AccessibilityService() {
             overlayView = null
             IslandStateBus.onStartStashDrag = null
             dragController = null
+            IslandApplication.recordFailure(applicationContext, "accessibility-overlay-attach", error)
             Log.e(TAG, "Unable to attach Dynamic Island accessibility overlay; check that the accessibility service is enabled", error)
         }
     }

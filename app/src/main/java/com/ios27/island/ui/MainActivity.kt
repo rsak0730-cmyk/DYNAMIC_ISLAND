@@ -75,6 +75,7 @@ import com.ios27.island.service.IslandOverlayService
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ios27.island.IslandApplication
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandStateBus
@@ -198,6 +199,7 @@ fun IslandCustomizerDashboard() {
                     else permissionFeedback = "Bluetooth access is already granted or not required on this Android version."
                 }
             )
+            FailureDiagnosticsCard(context, accent)
 
             // PixelMatrixCanvas is composed inside the island capsule itself; this card exposes its style controls.
             PixelCustomizerScreen(accent)
@@ -391,6 +393,42 @@ fun IslandCustomizerDashboard() {
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun FailureDiagnosticsCard(context: Context, accent: Color) {
+    var report by remember(context) { mutableStateOf(IslandApplication.readLatestFailure(context)) }
+    if (report.isNullOrBlank()) return
+
+    GlassCard(title = "Service diagnostic", icon = Icons.Rounded.Refresh, accent = accent) {
+        Text(
+            "A startup or service failure was captured locally. Share this report to help identify why Accessibility marks the overlay as not working.",
+            color = Color(0xFFA7AFBA), fontSize = 12.sp
+        )
+        Text(
+            report.orEmpty().takeLast(6000),
+            color = Color(0xFFE6EAF0),
+            fontSize = 10.sp,
+            maxLines = 14,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                runCatching {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Dynamic Island accessibility failure")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(share, "Share diagnostic"))
+                }
+            }) { Text("Share report", fontSize = 11.sp) }
+            Button(onClick = {
+                IslandApplication.clearLatestFailure(context)
+                report = null
+            }) { Text("Clear", fontSize = 11.sp) }
         }
     }
 }

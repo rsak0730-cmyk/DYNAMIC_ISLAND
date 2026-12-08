@@ -1,6 +1,7 @@
 # Dynamic Island Upgrade Changelog
 
 ## Implemented
+- Added notification-backed delivery status pills for Zomato, Swiggy, Blinkit, Uber, and Rapido with basic ETA/stage parsing; OTP notifications display only a masked code with an explicit one-tap copy action and five-second expiry; sports score notifications from sports/cricket packages are surfaced briefly. Parsing is local and notification-derived; it does not access SMS directly.
 - Added adaptive launcher icon resources and legacy raster launcher icons for mdpi through xxxhdpi densities, using the existing midnight/navy and cyan island branding.
 - Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. The accessibility service owns a monotonic elapsed-realtime deadline check, so expanded state returns to the normal pill even if Compose timers are interrupted. Temporary notifications/system alerts use the configured timeout; setting Off leaves short safe defaults.
 - Fixed media/notification ordering so actively playing media remains the main activity and a notification is exposed as a temporary secondary pill. Notification banners expire without removing the media session.

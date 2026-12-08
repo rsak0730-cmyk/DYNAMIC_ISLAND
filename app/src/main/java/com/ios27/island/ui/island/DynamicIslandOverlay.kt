@@ -49,6 +49,8 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Lock
@@ -89,6 +91,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,6 +142,9 @@ fun DynamicIslandOverlay() {
         IslandMode.EXPANDED -> when (primary) {
             is LiveActivityItem.Media -> 182.dp
             is LiveActivityItem.AudioIndicator -> 118.dp
+            is LiveActivityItem.DeliveryTracker -> 126.dp
+            is LiveActivityItem.OtpCode -> 112.dp
+            is LiveActivityItem.SportsScore -> 112.dp
             is LiveActivityItem.NotificationBanner -> 144.dp
             is LiveActivityItem.ProgressTask -> 132.dp
             is LiveActivityItem.SystemAlert -> 114.dp
@@ -542,6 +549,24 @@ private fun CompactActivityContent(item: LiveActivityItem?, accent: Color) {
                 AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
             }
 
+            is LiveActivityItem.DeliveryTracker -> {
+                Icon(Icons.Rounded.DeliveryDining, null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(item.provider, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(item.etaText ?: item.status.take(14), color = Color(0xFF86EFAC), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            is LiveActivityItem.OtpCode -> {
+                Icon(Icons.Rounded.ContentCopy, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("•••• ${item.code.takeLast(4)}", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("OTP", color = Color(0xFFFBBF24), fontSize = 10.sp)
+            }
+            is LiveActivityItem.SportsScore -> {
+                Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFFFB923C), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(item.update, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+
             is LiveActivityItem.NotificationBanner -> {
                 Icon(
                     imageVector = if (item.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,
@@ -729,6 +754,43 @@ private fun ExpandedActivityContent(
                 Icon(Icons.Rounded.Close, "Collapse", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.End).size(22.dp).clickable { onCollapse() })
             }
 
+            is LiveActivityItem.DeliveryTracker -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.DeliveryDining, null, tint = Color(0xFF34D399), modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.provider, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(item.status, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        item.etaText?.let { Text(it, color = Color(0xFF86EFAC), fontWeight = FontWeight.Bold) }
+                    }
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
+                        Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).fillMaxSize().clip(CircleShape).background(Color(0xFF34D399)))
+                    }
+                }
+            }
+            is LiveActivityItem.OtpCode -> {
+                val clipboard = LocalClipboardManager.current
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Verification code", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                        Text("•••• ${item.code.takeLast(4)}", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(item.appName, color = accent, fontSize = 12.sp)
+                    }
+                    PillButton(label = "Copy", bg = Color(0xFF0E7490), modifier = Modifier.width(104.dp), icon = Icons.Rounded.ContentCopy) {
+                        clipboard.setText(AnnotatedString(item.code))
+                        IslandStateBus.removeActivity(item.id)
+                    }
+                }
+            }
+            is LiveActivityItem.SportsScore -> {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFFFB923C), modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(item.update, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
             is LiveActivityItem.NotificationBanner -> {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     if (item.icon != null) {
@@ -945,6 +1007,9 @@ private fun SecondaryBubbleIcon(item: LiveActivityItem?, accent: Color) {
     when (item) {
         is LiveActivityItem.Media -> Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(16.dp))
         is LiveActivityItem.AudioIndicator -> AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
+        is LiveActivityItem.DeliveryTracker -> Icon(Icons.Rounded.DeliveryDining, null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+        is LiveActivityItem.OtpCode -> Icon(Icons.Rounded.ContentCopy, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(16.dp))
+        is LiveActivityItem.SportsScore -> Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFFFB923C), modifier = Modifier.size(16.dp))
         is LiveActivityItem.ProgressTask -> MiniCircularProgress(progress = item.progress, color = Color(0xFFFBBF24), size = 20.dp)
         is LiveActivityItem.NotificationBanner -> Icon(
             if (item.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,

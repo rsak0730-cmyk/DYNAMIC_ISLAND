@@ -153,6 +153,63 @@ class IslandNotificationService : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isEmpty() && text.isEmpty()) return
 
+        val combinedText = "$title $text".trim()
+        val codePattern = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
+        val otpKeyword = Regex("(?i)\\b(otp|one.?time|verification code|auth(?:entication)? code)\\b")
+        if (otpKeyword.containsMatchIn(combinedText)) {
+            val code = codePattern.find(combinedText)?.value
+            if (code != null) {
+                IslandStateBus.upsertActivity(
+                    LiveActivityItem.OtpCode(
+                        id = statusBarNotif.key,
+                        packageName = statusBarNotif.packageName,
+                        appName = getAppLabel(statusBarNotif.packageName),
+                        code = code,
+                        expiresAt = System.currentTimeMillis() + 5000L
+                    )
+                )
+                return
+            }
+        }
+
+        val provider = deliveryProvider(statusBarNotif.packageName)
+        if (provider != null && combinedText.isNotBlank()) {
+            val eta = Regex("(?i)(?:arriving\\s+in|arrives\\s+in|in)\\s+(\\d{1,2})\\s*(?:mins?|minutes?)").find(combinedText)
+                ?.groupValues?.getOrNull(1)?.let { "$it min" }
+            val normalized = combinedText.lowercase()
+            val progress = when {
+                "delivered" in normalized || "completed" in normalized -> 1f
+                "picked up" in normalized || "picked-up" in normalized -> 0.58f
+                "on the way" in normalized || "out for delivery" in normalized -> 0.76f
+                else -> 0.35f
+            }
+            IslandStateBus.upsertActivity(
+                LiveActivityItem.DeliveryTracker(
+                    id = statusBarNotif.key,
+                    packageName = statusBarNotif.packageName,
+                    provider = provider,
+                    status = text.ifBlank { title }.take(80),
+                    etaText = eta,
+                    progress = progress
+                )
+            )
+            return
+        }
+
+        val isSportsPackage = statusBarNotif.packageName.contains("cric", true) ||
+            statusBarNotif.packageName.contains("sport", true) || statusBarNotif.packageName.contains("espn", true)
+        val hasScore = Regex("(?i)\\b[A-Z]{2,4}\\s+\\d{1,3}(?:/\\d{1,2})?\\s*[•|]?\\s*\\d{1,2}(?:\\.\\d)?\\s*(?:ov|overs)\\b").containsMatchIn(combinedText)
+        if (isSportsPackage && hasScore) {
+            IslandStateBus.upsertActivity(
+                LiveActivityItem.SportsScore(
+                    id = statusBarNotif.key,
+                    packageName = statusBarNotif.packageName,
+                    update = combinedText.take(100)
+                )
+            )
+            return
+        }
+
         val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, -1)
@@ -205,6 +262,15 @@ class IslandNotificationService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn?.key?.let { IslandStateBus.removeActivity(it) }
+    }
+
+    private fun deliveryProvider(pkg: String): String? = when {
+        pkg == "com.application.zomato" -> "Zomato"
+        pkg == "in.swiggy.android" -> "Swiggy"
+        pkg == "com.grofers.customerapp" || pkg == "com.blinkit.app" -> "Blinkit"
+        pkg == "com.ubercab" -> "Uber"
+        pkg == "com.rapido.passenger" -> "Rapido"
+        else -> null
     }
 
     private fun getAppLabel(pkg: String): String = runCatching {

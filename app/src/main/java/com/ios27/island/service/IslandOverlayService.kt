@@ -363,6 +363,9 @@ class IslandOverlayService : AccessibilityService() {
             is LiveActivityItem.Media -> primary.packageName
             is LiveActivityItem.NotificationBanner -> primary.packageName
             is LiveActivityItem.ProgressTask -> primary.packageName
+            is LiveActivityItem.DeliveryTracker -> primary.packageName
+            is LiveActivityItem.OtpCode -> primary.packageName
+            is LiveActivityItem.SportsScore -> primary.packageName
             else -> null
         }
         if (pkg != null) {

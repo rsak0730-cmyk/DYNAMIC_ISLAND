@@ -50,6 +50,30 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val expiresAt: Long = System.currentTimeMillis() + 5000L
     ) : LiveActivityItem(id, priority = if (isCall) 100 else 75)
 
+    data class DeliveryTracker(
+        override val id: String,
+        val packageName: String,
+        val provider: String,
+        val status: String,
+        val etaText: String? = null,
+        val progress: Float = 0.35f
+    ) : LiveActivityItem(id, priority = 60)
+
+    data class OtpCode(
+        override val id: String,
+        val packageName: String,
+        val appName: String,
+        val code: String,
+        val expiresAt: Long
+    ) : LiveActivityItem(id, priority = 78)
+
+    data class SportsScore(
+        override val id: String,
+        val packageName: String,
+        val update: String,
+        val expiresAt: Long = System.currentTimeMillis() + 12_000L
+    ) : LiveActivityItem(id, priority = 55)
+
     data class ProgressTask(
         override val id: String,
         val packageName: String,
@@ -161,7 +185,9 @@ object IslandStateBus {
             val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot {
                 (it is LiveActivityItem.SystemAlert && now >= it.expiresAt) ||
-                    (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt)
+                    (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.OtpCode && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.SportsScore && now >= it.expiresAt)
             }
             if (remaining.size == current.activities.size) return@update current
             current.copy(

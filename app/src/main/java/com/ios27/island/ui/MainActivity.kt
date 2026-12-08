@@ -81,6 +81,7 @@ import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.SpringPhysicsPreset
 import com.ios27.island.service.IslandNotificationService
 import com.ios27.island.service.IslandOverlayService
+import com.ios27.island.social.SocialSyncIslandUi
 import com.ios27.island.ui.settings.PixelCustomizerScreen
 import kotlin.math.roundToInt
 
@@ -208,6 +209,7 @@ fun IslandCustomizerDashboard() {
 
             OgAiManagerCard(context)
             PixelCustomizerScreen(accent)
+            SocialSyncIslandUi(accent)
 
             // 2. Live Animation Test Studio
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {

@@ -83,7 +83,6 @@ import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.SpringPhysicsPreset
 import com.ios27.island.service.IslandNotificationService
 import com.ios27.island.service.IslandOverlayService
-import com.ios27.island.social.SocialSyncIslandUi
 import com.ios27.island.widgets.IslandMiniWidgets
 import com.ios27.island.ui.settings.PixelCustomizerScreen
 import kotlin.math.roundToInt
@@ -212,7 +211,6 @@ fun IslandCustomizerDashboard() {
 
             OgAiManagerCard(context)
             PixelCustomizerScreen(accent)
-            SocialSyncIslandUi(accent)
             IslandMiniWidgets(accent)
             OnboardingWizardScreen()
             AutomationControlsScreen()

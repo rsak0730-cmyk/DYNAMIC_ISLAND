@@ -55,8 +55,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
     implementation("androidx.palette:palette-ktx:1.0.0")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.datastore:datastore-preferences:1.1.2")
 
     implementation("androidx.compose.ui:ui")

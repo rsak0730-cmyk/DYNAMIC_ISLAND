@@ -18,7 +18,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,12 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,16 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import com.ios27.island.data.QuickAppShortcut
-import kotlin.math.abs
+import com.ios27.island.data.ForegroundAppInfo
 
 @Composable
 fun AppIconPillComponent(
-    foregroundApp: QuickAppShortcut?,
-    recentApps: List<QuickAppShortcut>,
+    foregroundApp: ForegroundAppInfo?,
     dominantColorHex: Long,
     pitchDegrees: Float,
     rollDegrees: Float,
@@ -61,14 +52,6 @@ fun AppIconPillComponent(
     onLaunchApp: (String) -> Unit
 ) {
     if (foregroundApp?.icon == null) return
-    var selectedPackage by remember { mutableStateOf(foregroundApp.packageName) }
-    var dragDistance by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(foregroundApp.packageName) { selectedPackage = foregroundApp.packageName }
-    val apps = remember(foregroundApp, recentApps) {
-        (listOf(foregroundApp) + recentApps).distinctBy { it.packageName }.take(4)
-    }
-    val selectedIndex = apps.indexOfFirst { it.packageName == selectedPackage }.let { if (it < 0) 0 else it }
-    val selected = apps.getOrNull(selectedIndex) ?: foregroundApp
     val shape = RoundedCornerShape(7.dp)
     val halo = Color(dominantColorHex)
 
@@ -83,28 +66,11 @@ fun AppIconPillComponent(
                 rotationY = (rollDegrees * 0.22f).coerceIn(-8f, 8f)
                 cameraDistance = 18f * density
             }
-            .pointerInput(apps, selectedPackage) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragDistance = 0f },
-                    onDragEnd = {
-                        if (abs(dragDistance) > 18f && apps.size > 1) {
-                            val delta = if (dragDistance < 0f) 1 else -1
-                            val next = (selectedIndex + delta).mod(apps.size)
-                            selectedPackage = apps[next].packageName
-                        }
-                        dragDistance = 0f
-                    },
-                    onHorizontalDrag = { change, amount ->
-                        dragDistance += amount
-                        change.consume()
-                    }
-                )
-            }
-            .clickable { onLaunchApp(selected.packageName) },
+            .clickable { onLaunchApp(foregroundApp.packageName) },
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
-            targetState = selected,
+            targetState = foregroundApp,
             transitionSpec = {
                 (fadeIn(tween(140)) + scaleIn(initialScale = 0.72f, animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f)))
                     .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.72f))

@@ -23,8 +23,7 @@ import android.os.SystemClock
 import androidx.palette.graphics.Palette
 import com.ios27.island.data.ChargingPhase
 import com.ios27.island.data.DeviceTelemetry
-import com.ios27.island.data.QuickAppShortcut
-import java.util.ArrayDeque
+import com.ios27.island.data.ForegroundAppInfo
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -50,7 +49,6 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
     private val _state = MutableStateFlow(DeviceTelemetry())
     val state: StateFlow<DeviceTelemetry> = _state.asStateFlow()
 
-    private val recent = ArrayDeque<QuickAppShortcut>(4)
     private var receiverRegistered = false
     private var sensorsRegistered = false
     private var appOpsWatching = false
@@ -139,11 +137,6 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
         if (packageName.isBlank()) return
         scope.launch(Dispatchers.IO) {
             val shortcut = runCatching { loadShortcut(packageName) }.getOrNull() ?: return@launch
-            val current = recent.firstOrNull { it.packageName == packageName }
-            if (current != null) recent.remove(current)
-            recent.addFirst(shortcut)
-            while (recent.size > 4) recent.removeLast()
-            val entries = recent.toList()
             val color = shortcut.icon?.let { bitmap ->
                 runCatching {
                     val palette = Palette.from(bitmap).generate()
@@ -152,13 +145,12 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
             } ?: 0xFF38BDF8
             _state.value = _state.value.copy(
                 foregroundApp = shortcut,
-                recentApps = entries,
                 appDominantColor = color or 0xFF000000
             )
         }
     }
 
-    private fun loadShortcut(packageName: String): QuickAppShortcut {
+    private fun loadShortcut(packageName: String): ForegroundAppInfo {
         val homePackage = appContext.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
         )?.activityInfo?.packageName
@@ -174,7 +166,7 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
                 drawable.draw(canvas)
             }
         }
-        return QuickAppShortcut(label, packageName, bitmap)
+        return ForegroundAppInfo(label, packageName, bitmap)
     }
 
     private fun onBatteryChanged(intent: Intent) {

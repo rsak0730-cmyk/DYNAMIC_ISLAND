@@ -43,7 +43,7 @@ import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.LiveActivityItem
-import com.ios27.island.data.QuickAppShortcut
+import com.ios27.island.data.ForegroundAppInfo
 import com.ios27.island.ui.island.DynamicIslandOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,7 +207,6 @@ class IslandOverlayService : AccessibilityService() {
         telemetryJob = serviceScope.launch {
             telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
         }
-        loadQuickLauncherApps()
         registerSystemReceivers()
         startPlaybackObserver()
         attachOverlayWindow()
@@ -325,12 +324,6 @@ class IslandOverlayService : AccessibilityService() {
                     )
                 }
                 IslandGestureAction.OPEN_APP -> openActiveActivityApp()
-                IslandGestureAction.QUICK_LAUNCHER -> {
-                    val cur = IslandStateBus.state.value
-                    IslandStateBus.setMode(
-                        if (cur.mode == IslandMode.QUICK_LAUNCHER) IslandMode.COMPACT else IslandMode.QUICK_LAUNCHER
-                    )
-                }
                 IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
                 IslandGestureAction.TAKE_SCREENSHOT -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -373,11 +366,7 @@ class IslandOverlayService : AccessibilityService() {
             is LiveActivityItem.SportsScore -> primary.packageName
             else -> null
         }
-        if (pkg != null) {
-            IslandStateBus.onLaunchPackage?.invoke(pkg)
-        } else {
-            IslandStateBus.setMode(IslandMode.QUICK_LAUNCHER)
-        }
+        pkg?.let { IslandStateBus.onLaunchPackage?.invoke(it) }
     }
 
     private fun toggleFlashlight() {
@@ -394,31 +383,6 @@ class IslandOverlayService : AccessibilityService() {
                     expiresAt = temporaryExpiry(IslandConfigStore.config.value, 2400L)
                 )
             )
-        }
-    }
-
-    private fun loadQuickLauncherApps() {
-        serviceScope.launch(Dispatchers.IO) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = packageManager.queryIntentActivities(intent, 0)
-                .filter { it.activityInfo.packageName != packageName }
-                .take(8)
-                .map { info ->
-                    val pkg = info.activityInfo.packageName
-                    val label = info.loadLabel(packageManager).toString()
-                    val drawable = info.loadIcon(packageManager)
-                    val bmp = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                        drawable.bitmap
-                    } else {
-                        Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).also { canvasBmp ->
-                            val c = Canvas(canvasBmp)
-                            drawable.setBounds(0, 0, 72, 72)
-                            drawable.draw(c)
-                        }
-                    }
-                    QuickAppShortcut(label = label, packageName = pkg, icon = bmp)
-                }
-            IslandStateBus.setQuickApps(resolved)
         }
     }
 
@@ -496,7 +460,7 @@ class IslandOverlayService : AccessibilityService() {
                         val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) drawable.bitmap else Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { b ->
                             val canvas = Canvas(b); drawable.setBounds(0, 0, 64, 64); drawable.draw(canvas)
                         }
-                        QuickAppShortcut(label, pkg, bitmap)
+                        ForegroundAppInfo(label, pkg, bitmap)
                     }.getOrNull()
                     IslandStateBus.setForegroundApp(app)
                 }

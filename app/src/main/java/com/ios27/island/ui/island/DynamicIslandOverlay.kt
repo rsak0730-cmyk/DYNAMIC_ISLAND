@@ -39,12 +39,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Call
@@ -53,12 +50,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
@@ -104,7 +99,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandConfigStore
-import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.IslandThemeStyle
@@ -157,7 +151,6 @@ fun DynamicIslandOverlay() {
         IslandMode.IDLE -> maxOf(cfg.idleWidth, 170f).dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
-        IslandMode.QUICK_LAUNCHER -> cfg.expandedWidth.dp
     }
 
     val targetHeight = if (stashExpanded && ui.mode == IslandMode.IDLE) 142.dp else when (ui.mode) {
@@ -174,12 +167,11 @@ fun DynamicIslandOverlay() {
             is LiveActivityItem.SystemAlert -> 114.dp
             null -> 124.dp
         }
-        IslandMode.QUICK_LAUNCHER -> 178.dp
     }
 
     val targetCorner = if (stashExpanded) 28.dp else when (ui.mode) {
         IslandMode.IDLE, IslandMode.COMPACT -> 50.dp
-        IslandMode.EXPANDED, IslandMode.QUICK_LAUNCHER -> 28.dp
+        IslandMode.EXPANDED -> 28.dp
     }
 
     val animWidth by animateDpAsState(targetWidth, springSpecDp, label = "islandWidth")
@@ -237,7 +229,7 @@ fun DynamicIslandOverlay() {
                     .width(animWidth)
                     .height(animHeight)
                     .shadow(
-                        elevation = if (ui.mode == IslandMode.EXPANDED || ui.mode == IslandMode.QUICK_LAUNCHER) 20.dp else 8.dp,
+                        elevation = if (ui.mode == IslandMode.EXPANDED) 20.dp else 8.dp,
                         shape = shape,
                         ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.45f),
                         spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.55f)
@@ -255,7 +247,7 @@ fun DynamicIslandOverlay() {
                         }
                     )
                     .clip(shape)
-                    .pointerInput(ui.mode, cfg.swipeDownAction) {
+                    .pointerInput(ui.mode) {
                         detectDragGestures(
                             onDragStart = { dragX = 0f; dragY = 0f },
                             onDragEnd = {
@@ -263,7 +255,7 @@ fun DynamicIslandOverlay() {
                                     dragY > 42f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         if (ui.mode == IslandMode.COMPACT || ui.mode == IslandMode.IDLE) {
-                                            IslandStateBus.onExecuteGesture?.invoke(cfg.swipeDownAction)
+                                            IslandStateBus.setMode(if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
                                         }
                                     }
                                     dragY < -36f -> {
@@ -383,13 +375,6 @@ fun DynamicIslandOverlay() {
                             telemetry = ui.deviceTelemetry,
                             onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) },
                             onCollapse = { IslandStateBus.setMode(IslandMode.COMPACT) }
-                        )
-                        IslandMode.QUICK_LAUNCHER -> QuickLauncherContent(
-                            apps = ui.quickApps,
-                            isTorchOn = ui.isTorchOn,
-                            onClose = {
-                                IslandStateBus.setMode(if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
-                            }
                         )
                     }
                 }
@@ -533,7 +518,7 @@ private fun liquidRimBrush(cfg: IslandConfig, accent: Color, shift: Float): Brus
 @Composable
 private fun IdlePillContent(
     isTorchOn: Boolean,
-    foregroundApp: com.ios27.island.data.QuickAppShortcut? = null,
+    foregroundApp: com.ios27.island.data.ForegroundAppInfo? = null,
     telemetry: DeviceTelemetry = DeviceTelemetry(),
     downloadActive: Boolean = false,
     audioActive: Boolean = false,
@@ -558,7 +543,6 @@ private fun IdlePillContent(
         } else if (foregroundApp?.icon != null) {
             AppIconPillComponent(
                 foregroundApp = foregroundApp,
-                recentApps = telemetry.recentApps,
                 dominantColorHex = telemetry.appDominantColor,
                 pitchDegrees = telemetry.pitchDegrees,
                 rollDegrees = telemetry.rollDegrees,
@@ -919,94 +903,6 @@ private fun ExpandedActivityContent(
                         }
                         if (item.percent != null) MiniCircularProgress(progress = item.percent / 100f, color = accent, size = 38.dp)
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickLauncherContent(
-    apps: List<com.ios27.island.data.QuickAppShortcut>,
-    isTorchOn: Boolean,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Apps, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Quick Island Launcher", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            Icon(
-                Icons.Rounded.Close, "Close", tint = Color.White.copy(alpha = 0.7f),
-                modifier = Modifier.size(20.dp).clickable { onClose() }
-            )
-        }
-
-        // Quick Action Notch Tools Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PillButton(
-                label = if (isTorchOn) "Torch On" else "Torch",
-                bg = if (isTorchOn) Color(0xFFFBBF24).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
-                icon = Icons.Rounded.FlashlightOn,
-                modifier = Modifier.weight(1f)
-            ) { IslandStateBus.onExecuteGesture?.invoke(IslandGestureAction.TOGGLE_FLASHLIGHT) }
-
-            PillButton(
-                label = "Shot",
-                bg = Color.White.copy(alpha = 0.12f),
-                icon = Icons.Rounded.Screenshot,
-                modifier = Modifier.weight(1f)
-            ) {
-                onClose()
-                IslandStateBus.onExecuteGesture?.invoke(IslandGestureAction.TAKE_SCREENSHOT)
-            }
-
-            PillButton(
-                label = "Lock",
-                bg = Color.White.copy(alpha = 0.12f),
-                icon = Icons.Rounded.Lock,
-                modifier = Modifier.weight(1f)
-            ) { IslandStateBus.onExecuteGesture?.invoke(IslandGestureAction.LOCK_SCREEN) }
-        }
-
-        // Installed App Shortcuts Strip
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(apps) { app ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(50.dp)
-                        .clickable { IslandStateBus.onLaunchPackage?.invoke(app.packageName) }
-                ) {
-                    if (app.icon != null) {
-                        Image(
-                            bitmap = app.icon.asImageBitmap(),
-                            contentDescription = app.label,
-                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = app.label,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

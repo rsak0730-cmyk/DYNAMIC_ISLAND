@@ -11,8 +11,7 @@ import kotlinx.coroutines.flow.update
 enum class IslandMode {
     IDLE,
     COMPACT,
-    EXPANDED,
-    QUICK_LAUNCHER
+    EXPANDED
 }
 
 sealed class LiveActivityItem(open val id: String, open val priority: Int) {
@@ -96,7 +95,7 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
     ) : LiveActivityItem(id, priority = 90)
 }
 
-data class QuickAppShortcut(
+data class ForegroundAppInfo(
     val label: String,
     val packageName: String,
     val icon: Bitmap?
@@ -105,8 +104,7 @@ data class QuickAppShortcut(
 enum class ChargingPhase { IDLE, PLUGGING, CHARGING, HEALTH_CAP, FULL, UNPLUGGING }
 
 data class DeviceTelemetry(
-    val recentApps: List<QuickAppShortcut> = emptyList(),
-    val foregroundApp: QuickAppShortcut? = null,
+    val foregroundApp: ForegroundAppInfo? = null,
     val appDominantColor: Long = 0xFF38BDF8,
     val pitchDegrees: Float = 0f,
     val rollDegrees: Float = 0f,
@@ -133,8 +131,7 @@ data class IslandUiState(
     val activeIndex: Int = 0,
     val isHiddenBySmartRule: Boolean = false,
     val isTorchOn: Boolean = false,
-    val quickApps: List<QuickAppShortcut> = emptyList(),
-    val foregroundApp: QuickAppShortcut? = null,
+    val foregroundApp: ForegroundAppInfo? = null,
     val isReceivingDrop: Boolean = false,
     val dropPreviewLabel: String? = null,
     val activityRevision: Long = 0L,
@@ -176,7 +173,7 @@ object IslandStateBus {
                 }
             )
             val nextMode = when {
-                current.mode == IslandMode.EXPANDED || current.mode == IslandMode.QUICK_LAUNCHER -> current.mode
+                current.mode == IslandMode.EXPANDED -> current.mode
                 autoShowCompact -> IslandMode.COMPACT
                 else -> current.mode
             }
@@ -194,11 +191,7 @@ object IslandStateBus {
         _state.update { current ->
             val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot { it.id == id }
-            val nextMode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) {
-                IslandMode.IDLE
-            } else {
-                current.mode
-            }
+            val nextMode = if (remaining.isEmpty()) IslandMode.IDLE else current.mode
             current.copy(
                 activities = remaining,
                 activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
@@ -223,7 +216,7 @@ object IslandStateBus {
             current.copy(
                 activities = remaining,
                 activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
-                mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode,
+                mode = if (remaining.isEmpty()) IslandMode.IDLE else current.mode,
                 activityRevision = current.activityRevision + 1,
                 expandedAtMillis = if (remaining.isEmpty()) 0L else current.expandedAtMillis
             )
@@ -265,11 +258,7 @@ object IslandStateBus {
         _state.update { it.copy(isTorchOn = on) }
     }
 
-    fun setQuickApps(apps: List<QuickAppShortcut>) {
-        _state.update { it.copy(quickApps = apps) }
-    }
-
-    fun setForegroundApp(app: QuickAppShortcut?) {
+    fun setForegroundApp(app: ForegroundAppInfo?) {
         _state.update { it.copy(foregroundApp = app) }
     }
 

@@ -25,7 +25,6 @@ enum class SpringPhysicsPreset(
 enum class IslandGestureAction(val label: String) {
     EXPAND_ISLAND("Expand Island"),
     OPEN_APP("Open Active App"),
-    QUICK_LAUNCHER("Quick App Drawer"),
     TOGGLE_FLASHLIGHT("Toggle Flashlight"),
     TAKE_SCREENSHOT("Take Screenshot"),
     LOCK_SCREEN("Lock Screen"),
@@ -63,7 +62,6 @@ data class IslandConfig(
     val singleTapAction: IslandGestureAction = IslandGestureAction.OPEN_APP,
     val doubleTapAction: IslandGestureAction = IslandGestureAction.TOGGLE_FLASHLIGHT,
     val longPressAction: IslandGestureAction = IslandGestureAction.EXPAND_ISLAND,
-    val swipeDownAction: IslandGestureAction = IslandGestureAction.QUICK_LAUNCHER,
     // Live Activity Modules
     val enableMediaModule: Boolean = true,
     val enableNotificationsModule: Boolean = true,
@@ -119,9 +117,6 @@ object IslandConfigStore {
             longPressAction = runCatching {
                 IslandGestureAction.valueOf(prefs.getString("longPressAction", IslandGestureAction.EXPAND_ISLAND.name)!!)
             }.getOrDefault(IslandGestureAction.EXPAND_ISLAND),
-            swipeDownAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("swipeDownAction", IslandGestureAction.QUICK_LAUNCHER.name)!!)
-            }.getOrDefault(IslandGestureAction.QUICK_LAUNCHER),
             enableMediaModule = prefs.getBoolean("enableMediaModule", true),
             enableNotificationsModule = prefs.getBoolean("enableNotificationsModule", true),
             enableBatteryModule = prefs.getBoolean("enableBatteryModule", true),
@@ -162,7 +157,6 @@ object IslandConfigStore {
             putString("singleTapAction", updated.singleTapAction.name)
             putString("doubleTapAction", updated.doubleTapAction.name)
             putString("longPressAction", updated.longPressAction.name)
-            putString("swipeDownAction", updated.swipeDownAction.name)
             putBoolean("enableMediaModule", updated.enableMediaModule)
             putBoolean("enableNotificationsModule", updated.enableNotificationsModule)
             putBoolean("enableBatteryModule", updated.enableBatteryModule)

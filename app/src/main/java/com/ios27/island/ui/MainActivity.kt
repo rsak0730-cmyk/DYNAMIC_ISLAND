@@ -1,14 +1,6 @@
 package com.ios27.island.ui
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
-import android.text.TextUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,12 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -55,12 +44,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,19 +55,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.ios27.island.automation.AutomationControlsScreen
-import com.ios27.island.automation.OnboardingWizardScreen
-import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.SpringPhysicsPreset
-import com.ios27.island.service.IslandNotificationService
-import com.ios27.island.service.IslandOverlayService
 import com.ios27.island.ui.settings.PixelCustomizerScreen
 import kotlin.math.roundToInt
 
@@ -111,24 +88,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun IslandCustomizerDashboard() {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val cfg by IslandConfigStore.config.collectAsState()
 
-    var hasAccessibility by remember { mutableStateOf(isAccessibilityEnabled(context)) }
-    var hasNotificationAccess by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var hasBatteryIgnore by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasAccessibility = runCatching { isAccessibilityEnabled(context) }.getOrDefault(false)
-                hasNotificationAccess = runCatching { isNotificationListenerEnabled(context) }.getOrDefault(false)
-                hasBatteryIgnore = runCatching { isIgnoringBatteryOptimizations(context) }.getOrDefault(false)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     val accent = Color(cfg.accentColorHex)
 
@@ -178,40 +139,8 @@ fun IslandCustomizerDashboard() {
                 )
             }
 
-            // 1. Permissions Setup Card
-            GlassCard(title = "Required Permissions", icon = Icons.Rounded.Shield, accent = accent) {
-                PermissionRow(
-                    title = "Accessibility Overlay (Required)",
-                    subtitle = "Draws the pill over the status bar & camera cutout",
-                    granted = hasAccessibility
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-                PermissionRow(
-                    title = "Notification & Media Access",
-                    subtitle = "Reads music, timers, calls, and live notifications",
-                    granted = hasNotificationAccess
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
-                PermissionRow(
-                    title = "Unrestricted Battery",
-                    subtitle = "Prevents One UI from closing the island in background",
-                    granted = hasBatteryIgnore
-                ) {
-                    runCatching {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }
-                }
-            }
-
-            OgAiManagerCard(context)
+            // PixelMatrixCanvas is composed inside the island capsule itself; this card exposes its style controls.
             PixelCustomizerScreen(accent)
-            OnboardingWizardScreen()
-            AutomationControlsScreen()
 
             // 2. Live Animation Test Studio
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {
@@ -371,9 +300,6 @@ fun IslandCustomizerDashboard() {
                 GesturePicker("Long Press", cfg.longPressAction, accent) { a ->
                     IslandConfigStore.update(context) { it.copy(longPressAction = a) }
                 }
-                GesturePicker("Swipe Down", cfg.swipeDownAction, accent) { a ->
-                    IslandConfigStore.update(context) { it.copy(swipeDownAction = a) }
-                }
             }
 
             // 6. Live Modules & Smart Auto-Hide
@@ -432,32 +358,6 @@ internal fun GlassCard(
             Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
         content()
-    }
-}
-
-@Composable
-private fun PermissionRow(title: String, subtitle: String, granted: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .clickable { onClick() }
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color(0xFFA7AFBA), fontSize = 11.sp)
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-            contentDescription = null,
-            tint = if (granted) Color(0xFF34D399) else Color(0xFFFBBF24),
-            modifier = Modifier.size(22.dp)
-        )
     }
 }
 
@@ -542,29 +442,3 @@ private fun DemoChip(label: String, bg: Color, onClick: () -> Unit) {
         Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
-
-private fun isAccessibilityEnabled(context: Context): Boolean = runCatching {
-    val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return@runCatching false
-    val splitter = TextUtils.SimpleStringSplitter(':')
-    splitter.setString(enabled)
-    while (splitter.hasNext()) {
-        if (splitter.next().equals(expected, ignoreCase = true)) return@runCatching true
-    }
-    false
-}.getOrDefault(false)
-
-private fun isNotificationListenerEnabled(context: Context): Boolean = runCatching {
-    val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return@runCatching false
-    flat.split(':').any { it.equals(expected, ignoreCase = true) }
-}.getOrDefault(false)
-
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean = runCatching {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) true
-    else (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-        ?.isIgnoringBatteryOptimizations(context.packageName) == true
-}.getOrDefault(false)

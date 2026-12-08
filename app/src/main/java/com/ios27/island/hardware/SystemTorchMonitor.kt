@@ -49,10 +49,10 @@ class SystemTorchMonitor(context: Context) : AutoCloseable {
     }
 
     init {
-        if (rearCameraId != null) {
+        rearCameraId?.let { cameraId ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 _maximumStrength.value = runCatching {
-                    cameraManager.getCameraCharacteristics(rearCameraId)
+                    cameraManager.getCameraCharacteristics(cameraId)
                         .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
                 }.getOrDefault(1).coerceAtLeast(1)
             }

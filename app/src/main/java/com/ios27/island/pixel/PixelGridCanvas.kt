@@ -225,6 +225,99 @@ private fun DrawScope.drawPixelGrid(
                 abs(column - path) <= 1 && (row == rows / 2 || row == rows / 2 + 1)
             }
             PixelAnimationKind.CHECKERBOARD -> (row + column + (phaseNow * 2f).toInt()) % 2 == 0 && progress > 0.35f
+            PixelAnimationKind.TETRIS_FILL -> {
+                val filled = (progress * rows).toInt()
+                val fall = ((phaseNow * 1.5f + column * 0.17f) % 1f)
+                row >= rows - filled || (row == (fall * rows).toInt() && column % 3 != 0)
+            }
+            PixelAnimationKind.HOURGLASS -> {
+                val half = if (ny < 0.5f) ny * 2f else (1f - ny) * 2f
+                abs(nx - 0.5f) < half * 0.38f && ((ny < 0.5f && (column + row) % 3 == 0) || (ny >= 0.5f && ny > 0.65f))
+            }
+            PixelAnimationKind.SOUNDWAVE_BRIDGE -> {
+                val packet = (nx * 2f + phaseNow * 0.12f) % 1f
+                abs(nx - packet) < 0.055f && abs(ny - (0.5f + 0.22f * sin(nx * 17f + phaseNow))) < 0.18f
+            }
+            PixelAnimationKind.PIXEL_FLAME, PixelAnimationKind.CAMPFIRE -> {
+                val tongue = (column * 13 + row * 7) % 11 / 11f
+                ny > 0.35f + 0.22f * sin(nx * 25f + phaseNow * 2f + tongue * 8f) && ny > 0.5f
+            }
+            PixelAnimationKind.LAVA_LAMP -> {
+                val blobA = (nx - (0.5f + 0.22f * sin(phaseNow * 0.45f))) / 0.27f
+                val blobB = (ny - (0.5f + 0.23f * sin(phaseNow * 0.37f + nx * 4f))) / 0.42f
+                blobA * blobA + blobB * blobB < 1f
+            }
+            PixelAnimationKind.LASER_BEAMS -> {
+                val beam = (nx - ny * 0.85f + phaseNow * 0.07f) % 0.55f
+                abs(beam) < 0.035f || abs(beam - 0.27f) < 0.025f
+            }
+            PixelAnimationKind.METRONOME -> {
+                val swing = 0.5f + 0.34f * sin(phaseNow * 1.6f)
+                ny > 0.18f && abs(nx - (0.5f + (swing - 0.5f) * (0.9f - ny))) < 0.045f
+            }
+            PixelAnimationKind.MUSICAL_NOTES -> {
+                val drift = (phaseNow * 0.1f + column * 0.21f) % 1f
+                abs(nx - ((column * 7 % columns) / columns.toFloat())) < 0.045f && abs(ny - (1f - drift)) < 0.08f
+            }
+            PixelAnimationKind.STADIUM_WAVE -> {
+                val front = (phaseNow * 0.13f) % 1f
+                val local = (0.5f + 0.5f * sin((nx - front) * 12f))
+                ny > 1f - local * (0.25f + amplitude * 0.65f)
+            }
+            PixelAnimationKind.PIANO_ROLL -> {
+                val lane = (column * 5 + 2) % 9
+                val falling = (phaseNow * 0.15f + lane * 0.13f) % 1f
+                abs(ny - falling) < 0.12f && column % 4 != 0
+            }
+            PixelAnimationKind.WIND_TURBINE -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val angle = kotlin.math.atan2(dy, dx)
+                val blade = (angle + phaseNow * 1.8f) % (Math.PI.toFloat() / 2f)
+                kotlin.math.sqrt(dx * dx + dy * dy) < 0.46f && abs(blade) < 0.10f
+            }
+            PixelAnimationKind.WARP_CORE -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                abs((radius * 5f + phaseNow * 0.16f) % 0.42f) < 0.08f
+            }
+            PixelAnimationKind.WELDING_SPARKS -> {
+                val seed = (column * 19 + row * 11) % 23
+                val fall = (phaseNow * 0.22f + seed * 0.041f) % 1f
+                abs(nx - (0.5f + (seed - 11) * 0.025f * fall)) < 0.045f && abs(ny - fall) < 0.09f
+            }
+            PixelAnimationKind.NEON_TUBE -> {
+                val edge = nx < 0.12f || nx > 0.88f || ny < 0.2f || ny > 0.8f
+                edge && (nx * 3f + ny * 2f + phaseNow * 0.4f) % 1f < progress.coerceAtLeast(0.2f)
+            }
+            PixelAnimationKind.CRYSTAL_FREEZE -> {
+                val frost = (phaseNow * 0.08f) % 1f
+                nx + ny < frost * 1.8f && (column * 3 + row * 5) % 4 != 0
+            }
+            PixelAnimationKind.QR_ASSEMBLY -> {
+                val threshold = ((column * 17 + row * 31) % 97) / 97f
+                threshold < (progress * 0.85f + ((phaseNow * 0.12f) % 0.15f))
+            }
+            PixelAnimationKind.SHUTTER -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                radius > 0.12f && radius < 0.47f && abs(sin(kotlin.math.atan2(dy, dx) * 4f)) > 0.45f
+            }
+            PixelAnimationKind.DOMINO -> {
+                val fall = (phaseNow * 0.75f - nx * 5f) % (2f * Math.PI.toFloat())
+                abs(ny - (0.82f - abs(sin(fall)) * 0.42f)) < 0.1f && column % 2 == 0
+            }
+            PixelAnimationKind.ORIGAMI -> (abs(nx - ny) < 0.09f || abs((1f - nx) - ny) < 0.09f) && progress > 0.2f
+            PixelAnimationKind.BLINDS -> row % 2 == 0 && ((phaseNow * 0.3f + nx) % 1f) < progress
+            PixelAnimationKind.RGB_GLITCH -> {
+                val stripe = (row + (phaseNow * 4f).toInt()) % 5
+                stripe == 0 && ((column + row) % 3 != 0 || abs(sin(phaseNow * 9f)) > 0.65f)
+            }
+            PixelAnimationKind.SMOKE_PUFF -> {
+                val seed = (column * 7 + row * 13) % 17
+                val rise = (phaseNow * 0.09f + seed * 0.059f) % 1f
+                val center = 0.18f + (seed % 7) * 0.1f + 0.08f * sin(phaseNow + seed)
+                abs(nx - center) < rise * 0.12f && abs(ny - (1f - rise)) < 0.12f
+            }
         }
         val lit = spriteRows?.let { rowsData ->
             val sy = (row * rowsData.size / rows).coerceIn(0, rowsData.lastIndex)

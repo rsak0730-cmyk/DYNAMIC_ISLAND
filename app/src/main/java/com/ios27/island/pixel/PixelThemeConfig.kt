@@ -42,7 +42,30 @@ enum class PixelAnimationKind(val label: String) {
     WI_FI_PULSE("Wi-Fi signal pulse"),
     BATTERY_SHIELD("Energy shield"),
     PIXEL_SNAKE("Pixel snake"),
-    CHECKERBOARD("Checkerboard transition")
+    CHECKERBOARD("Checkerboard transition"),
+    TETRIS_FILL("Tetris voxel fill"),
+    HOURGLASS("Pixel hourglass"),
+    SOUNDWAVE_BRIDGE("Soundwave bridge"),
+    PIXEL_FLAME("Pixel flame"),
+    LAVA_LAMP("Voxel lava lamp"),
+    LASER_BEAMS("Pixel laser beams"),
+    METRONOME("Pixel metronome"),
+    MUSICAL_NOTES("Floating music notes"),
+    STADIUM_WAVE("Stadium crowd wave"),
+    CAMPFIRE("Pixel campfire"),
+    PIANO_ROLL("Piano roll cascade"),
+    WIND_TURBINE("Pixel wind turbine"),
+    WARP_CORE("Warp core rings"),
+    WELDING_SPARKS("Welding sparks"),
+    NEON_TUBE("Neon tube fill"),
+    CRYSTAL_FREEZE("Ice crystal freeze"),
+    QR_ASSEMBLY("QR pixel assembly"),
+    SHUTTER("Pixel shutter"),
+    DOMINO("Domino chain"),
+    ORIGAMI("Pixel origami fold"),
+    BLINDS("Pixel blinds reveal"),
+    RGB_GLITCH("Chromatic RGB glitch"),
+    SMOKE_PUFF("Pixel smoke vanish")
 }
 
 data class PixelThemeConfig(

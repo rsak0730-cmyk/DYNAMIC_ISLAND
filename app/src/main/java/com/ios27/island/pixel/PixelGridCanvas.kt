@@ -421,6 +421,119 @@ private fun DrawScope.drawPixelGrid(
                 val trainX = (phaseNow * 0.1f) % 1f
                 abs(nx - trainX) < 0.14f && ny > 0.4f && ny < 0.8f || (row == rows - 2 && column % 6 == 0)
             }
+            PixelAnimationKind.FLASHLIGHT_BEAM -> {
+                val reach = (phaseNow * 0.12f) % 1f
+                ny < 0.8f && ny > 0.12f && abs(nx - 0.5f) < (0.08f + (0.8f - ny) * 0.3f * reach)
+            }
+            PixelAnimationKind.CASSETTE_EJECT -> {
+                val slide = (phaseNow * 0.12f) % 1f
+                abs(nx - slide) < 0.2f && ny in 0.25f..0.75f && ((row + column) % 3 != 0)
+            }
+            PixelAnimationKind.GRAVITY_SAND -> {
+                val tiltBias = tilt * 0.12f
+                val pile = ny > 0.62f + (nx - 0.5f) * tiltBias * 4f
+                pile && (column * 11 + row * 7 + (phaseNow * 2f).toInt()) % 4 != 0
+            }
+            PixelAnimationKind.POWER_DIMMING -> {
+                val fade = (phaseNow * 0.1f) % 1f
+                val distance = minOf(nx, 1f - nx, ny, 1f - ny)
+                distance > fade * 0.48f && (row + column) % 2 == 0
+            }
+            PixelAnimationKind.HOTSPOT_BEACON -> {
+                val dx = nx - 0.5f; val dy = ny - 0.78f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                val ring = (phaseNow * 0.11f) % 0.65f
+                abs(radius - ring) < 0.06f && dy < 0f || abs(dx) < 0.04f && ny > 0.67f
+            }
+            PixelAnimationKind.CLIPBOARD_MAGNET -> {
+                abs(nx - 0.5f) < 0.32f && ny > 0.3f && ny < 0.7f && (row == rows / 3 || row == rows * 2 / 3 || column == columns / 3 || column == columns * 2 / 3)
+            }
+            PixelAnimationKind.DND_MOON -> {
+                val dx = nx - 0.43f; val dy = ny - 0.5f
+                val outer = dx * dx + dy * dy < 0.13f
+                val innerX = nx - 0.52f
+                outer && innerX * innerX + dy * dy > 0.08f || (column * 7 + row * 11) % 31 == 0
+            }
+            PixelAnimationKind.AIRPLANE_TAKEOFF -> {
+                val x = (phaseNow * 0.12f) % 1f
+                abs(nx - x) < 0.16f && abs(ny - (0.7f - x * 0.35f)) < 0.1f
+            }
+            PixelAnimationKind.USB_TEETH -> {
+                abs(nx - 0.5f) < 0.12f && ny > 0.25f && ny < 0.75f && row % 2 == 0 ||
+                    abs(ny - 0.5f) < 0.12f && abs(nx - 0.5f) < 0.3f && column % 3 == 0
+            }
+            PixelAnimationKind.CPU_HEATMAP -> {
+                val heat = ((column * 17 + row * 13 + (phaseNow * 2f).toInt()) % 7) / 7f
+                nx in 0.2f..0.8f && ny in 0.25f..0.75f && heat < (0.25f + amplitude * 0.75f)
+            }
+            PixelAnimationKind.RAM_DEFRAG -> {
+                val block = (column * 3 + (phaseNow * 2f).toInt()) % 7
+                ny > 0.62f && (block < 5 || (column + row) % 5 == 0)
+            }
+            PixelAnimationKind.BUBBLE_LEVEL -> {
+                val bubble = 0.5f + tilt * 0.36f
+                abs(nx - bubble) < 0.12f && abs(ny - 0.5f) < 0.17f || abs(ny - 0.5f) < 0.04f && column % 3 == 0
+            }
+            PixelAnimationKind.ROTATE_CUBE -> {
+                val x = abs(nx - 0.5f); val y = abs(ny - 0.5f)
+                (abs(x - y) < 0.055f || abs(x + y - 0.42f) < 0.055f) && abs(sin(phaseNow)) > 0.1f
+            }
+            PixelAnimationKind.NFC_RIPPLE -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                abs(abs(dx) + abs(dy) - (phaseNow * 0.12f % 0.7f)) < 0.06f
+            }
+            PixelAnimationKind.BIOMETRIC_SCAN -> {
+                val ridge = abs(sin(nx * 45f + sin(ny * 12f) * 3f)) < 0.25f
+                ridge && abs(ny - (phaseNow % (2f * Math.PI.toFloat()) / (2f * Math.PI.toFloat()))) < 0.18f
+            }
+            PixelAnimationKind.ZIPPER -> {
+                val opened = (phaseNow * 0.12f) % 1f
+                abs(ny - 0.5f) < 0.08f && abs(nx - 0.5f) > opened * 0.5f && column % 2 == 0
+            }
+            PixelAnimationKind.BARN_DOOR -> {
+                val open = (phaseNow * 0.12f) % 0.5f
+                (nx < 0.5f - open || nx > 0.5f + open) && ny > 0.25f && ny < 0.75f && (column % 3 == 0)
+            }
+            PixelAnimationKind.MITOSIS -> {
+                val split = abs(sin(phaseNow * 0.7f)) * 0.22f
+                val dx = minOf(abs(nx - (0.5f - split)), abs(nx - (0.5f + split)))
+                dx * dx + (ny - 0.5f) * (ny - 0.5f) < 0.1f
+            }
+            PixelAnimationKind.SPRING_COIL -> {
+                val x = (nx - 0.5f) * 8f
+                abs(ny - (0.5f + 0.2f * sin(x * 3f + phaseNow))) < 0.08f
+            }
+            PixelAnimationKind.MAGNET_FUSION -> {
+                val separation = 0.18f + 0.18f * abs(sin(phaseNow * 0.5f))
+                abs(nx - (0.5f - separation)) < 0.09f && ny in 0.35f..0.65f ||
+                    abs(nx - (0.5f + separation)) < 0.09f && ny in 0.35f..0.65f
+            }
+            PixelAnimationKind.MOSAIC_AMBIENT -> {
+                val tile = (column / 3 + row / 2 + (phaseNow * 0.35f).toInt()) % 4
+                tile == 0 && (column + row) % 2 == 0
+            }
+            PixelAnimationKind.DUAL_PORTAL -> {
+                val left = kotlin.math.sqrt((nx - 0.18f) * (nx - 0.18f) + (ny - 0.5f) * (ny - 0.5f))
+                val right = kotlin.math.sqrt((nx - 0.82f) * (nx - 0.82f) + (ny - 0.5f) * (ny - 0.5f))
+                abs(left - (0.16f + 0.03f * sin(phaseNow))) < 0.07f || abs(right - (0.16f - 0.03f * sin(phaseNow))) < 0.07f
+            }
+            PixelAnimationKind.PAC_MAZE -> {
+                val path = (column + (phaseNow * 1.5f).toInt()) % 7
+                (row == rows / 2 && column % 4 != 0) || (column == columns / 2 && row % 3 == path % 3)
+            }
+            PixelAnimationKind.SATELLITE_ORBIT -> {
+                val angle = phaseNow * 0.6f + nx * 1.2f
+                abs(ny - (0.5f + 0.32f * sin(angle))) < 0.08f && (column + row) % 3 == 0
+            }
+            PixelAnimationKind.LIGHTHOUSE -> {
+                val sweep = (phaseNow * 0.11f) % 1f
+                abs(nx - sweep) < 0.1f && ny < 0.58f && ny > 0.35f
+            }
+            PixelAnimationKind.TRAFFIC_LIGHT -> {
+                val active = (phaseNow.toInt() % 3)
+                val lamp = if (ny < 0.38f) 0 else if (ny < 0.65f) 1 else 2
+                abs(nx - 0.5f) < 0.13f && abs(ny - (0.25f + lamp * 0.25f)) < 0.12f && lamp == active
+            }
         }
         val lit = spriteRows?.let { rowsData ->
             val sy = (row * rowsData.size / rows).coerceIn(0, rowsData.lastIndex)

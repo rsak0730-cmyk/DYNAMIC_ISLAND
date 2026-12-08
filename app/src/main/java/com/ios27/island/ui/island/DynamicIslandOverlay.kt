@@ -310,7 +310,7 @@ fun DynamicIslandOverlay() {
                     }
                 }
 
-                AnimatedVisibility(
+                this@Row.AnimatedVisibility(
                     visible = ui.isReceivingDrop,
                     modifier = Modifier.align(Alignment.Center),
                     enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.88f),

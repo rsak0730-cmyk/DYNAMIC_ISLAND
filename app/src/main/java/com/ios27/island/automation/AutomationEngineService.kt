@@ -78,7 +78,7 @@ class AutomationEngineService : Service(), SensorEventListener {
                 val wifiInfo = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager).connectionInfo
                 wifiInfo.ssid?.trim('"')
             }
-        }.getOrNull()?.takeUnless { it.isBlank() || it == WifiInfo.UNKNOWN_SSID }
+        }.getOrNull()?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
         publish()
     }
 

@@ -91,7 +91,7 @@ private fun accessSteps(context: Context): List<AccessStep> {
     val overlay = Settings.canDrawOverlays(context)
     val shizukuInstalled = runCatching { context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0) }.isSuccess
     return listOf(
-        AccessStep("Default home app", home, { if (Build.VERSION.SDK_INT >= 29) context.startActivity(Intent(RoleManager.createRequestRoleIntent(RoleManager.ROLE_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) else open(context, Settings.ACTION_HOME_SETTINGS) }),
+        AccessStep("Default home app", home, { if (Build.VERSION.SDK_INT >= 29) context.startActivity(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else open(context, Settings.ACTION_HOME_SETTINGS) }),
         AccessStep("Draw over other apps", overlay, { open(context, Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")) }),
         AccessStep("Accessibility service", accessibility, { open(context, Settings.ACTION_ACCESSIBILITY_SETTINGS) }),
         AccessStep("Notification listener", notifications, { open(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }),

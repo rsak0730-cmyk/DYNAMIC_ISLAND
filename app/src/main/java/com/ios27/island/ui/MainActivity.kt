@@ -64,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -94,8 +93,10 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Color(0xFF38BDF8),
-                    background = Color(0xFF060913),
-                    surface = Color(0xFF0F172A)
+                    background = Color(0xFF090B0F),
+                    surface = Color(0xFF14171C),
+                    onSurface = Color(0xFFF2F4F7),
+                    onBackground = Color(0xFFF2F4F7)
                 )
             ) {
                 IslandCustomizerDashboard()
@@ -131,11 +132,7 @@ fun IslandCustomizerDashboard() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0B1120), Color(0xFF05070E), Color(0xFF090D1A))
-                )
-            )
+            .background(Color(0xFF090B0F))
     ) {
         Column(
             modifier = Modifier
@@ -143,8 +140,8 @@ fun IslandCustomizerDashboard() {
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header
             Row(
@@ -154,21 +151,27 @@ fun IslandCustomizerDashboard() {
             ) {
                 Column {
                     Text(
-                        text = "iOS 27 Dynamic Island",
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        text = "Dynamic Island",
+                        color = Color(0xFFF2F4F7),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Liquid Glass Studio & Live Calibrator",
-                        color = Color.White.copy(alpha = 0.65f),
+                        text = "Overlay, appearance and activity controls",
+                        color = Color(0xFFA7AFBA),
                         fontSize = 13.sp
                     )
                 }
                 Switch(
                     checked = cfg.enabled,
                     onCheckedChange = { on -> IslandConfigStore.update(context) { it.copy(enabled = on) } },
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent)
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = accent.copy(alpha = 0.72f),
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFF292E35),
+                        uncheckedThumbColor = Color(0xFFB8C0CA),
+                        uncheckedBorderColor = Color(0xFF414852)
+                    )
                 )
             }
 
@@ -206,7 +209,7 @@ fun IslandCustomizerDashboard() {
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {
                 Text(
                     "Tap buttons below to preview morphing, dual-split bubbles, and gestures live at the top of your screen:",
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = Color(0xFFB3BAC4),
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -275,7 +278,7 @@ fun IslandCustomizerDashboard() {
 
             // 4. Liquid Glass & Spring Motion Studio
             GlassCard(title = "Liquid Glass & Motion Physics", icon = Icons.Rounded.AutoAwesome, accent = accent) {
-                Text("Glass Visual Theme", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Glass Visual Theme", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IslandThemeStyle.entries.forEach { style ->
                         FilterChip(
@@ -288,7 +291,7 @@ fun IslandCustomizerDashboard() {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Spring Animation Feel", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Spring Animation Feel", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpringPhysicsPreset.entries.forEach { preset ->
                         FilterChip(
@@ -301,7 +304,7 @@ fun IslandCustomizerDashboard() {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Accent Glow Color", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Accent Glow Color", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 val swatches = listOf(0xFF38BDF8, 0xFFA855F7, 0xFF34D399, 0xFFF472B6, 0xFFFBBF24, 0xFFFFFFFF)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     swatches.forEach { hex ->
@@ -405,22 +408,14 @@ private fun GlassCard(
     accent: Color,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF131B2E).copy(alpha = 0.9f), Color(0xFF0C1220).copy(alpha = 0.94f))
-                )
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), accent.copy(alpha = 0.25f))),
-                shape
-            )
-            .padding(16.dp),
+            .background(Color(0xFF14171C))
+            .border(1.dp, Color(0xFF292E35), shape)
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +441,7 @@ private fun PermissionRow(title: String, subtitle: String, granted: Boolean, onC
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+            Text(subtitle, color = Color(0xFFA7AFBA), fontSize = 11.sp)
         }
         Spacer(modifier = Modifier.width(8.dp))
         Icon(
@@ -479,7 +474,7 @@ private fun LabeledSlider(
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                inactiveTrackColor = Color(0xFF353B44)
             )
         )
     }
@@ -530,9 +525,10 @@ private fun GesturePicker(
 private fun DemoChip(label: String, bg: Color, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = bg),
-        modifier = Modifier.height(34.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = bg.copy(alpha = 0.16f)),
+        modifier = Modifier.height(36.dp).border(1.dp, bg.copy(alpha = 0.34f), RoundedCornerShape(12.dp)),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
     ) {
         Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

@@ -206,15 +206,17 @@ fun DynamicIslandOverlay() {
                     .shadow(
                         elevation = if (ui.mode == IslandMode.EXPANDED || ui.mode == IslandMode.QUICK_LAUNCHER) 20.dp else 8.dp,
                         shape = shape,
-                        ambientColor = accentColor.copy(alpha = 0.45f),
-                        spotColor = accentColor.copy(alpha = 0.55f)
+                        ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.45f),
+                        spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.55f)
                     )
                     .clip(shape)
                     .background(liquidBackgroundBrush(cfg, accentColor, shimmerShift))
-                    .border(
-                        width = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) 0.8.dp else 1.25.dp,
-                        brush = liquidRimBrush(cfg, accentColor, shimmerShift),
-                        shape = shape
+                    .then(
+                        if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) {
+                            Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), shape)
+                        } else {
+                            Modifier.border(1.25.dp, liquidRimBrush(cfg, accentColor, shimmerShift), shape)
+                        }
                     )
                     .clip(shape)
                     .pointerInput(ui.mode, cfg.swipeDownAction) {
@@ -365,10 +367,18 @@ fun DynamicIslandOverlay() {
                     modifier = Modifier
                         .width(bubbleWidth)
                         .height(bubbleSize)
-                        .shadow(8.dp, bubbleShape)
+                        .shadow(
+                            8.dp, bubbleShape,
+                            ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.16f) else Color.Black,
+                            spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else Color.Black
+                        )
                         .clip(bubbleShape)
                         .then(if (showChargingSecondary) Modifier else Modifier.background(liquidBackgroundBrush(cfg, accentColor, shimmerShift)))
-                        .then(if (showChargingSecondary) Modifier else Modifier.border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape))
+                        .then(
+                            if (showChargingSecondary) Modifier
+                            else if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), bubbleShape)
+                            else Modifier.border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape)
+                        )
                         .clickable {
                             if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             IslandStateBus.cycleActivity(1)

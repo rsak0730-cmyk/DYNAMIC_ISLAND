@@ -534,6 +534,132 @@ private fun DrawScope.drawPixelGrid(
                 val lamp = if (ny < 0.38f) 0 else if (ny < 0.65f) 1 else 2
                 abs(nx - 0.5f) < 0.13f && abs(ny - (0.25f + lamp * 0.25f)) < 0.12f && lamp == active
             }
+            PixelAnimationKind.PIXEL_TAFFY -> {
+                val waist = 0.08f + 0.25f * abs(sin(phaseNow * 0.7f))
+                abs(nx - 0.5f) < waist + abs(ny - 0.5f) * 0.48f && ny in 0.2f..0.8f
+            }
+            PixelAnimationKind.HEART_SHIELD_BAR -> {
+                val slot = (nx * 8f).toInt()
+                slot < (progress * 8f).toInt() && ny in 0.32f..0.68f && (row + column) % 3 != 0
+            }
+            PixelAnimationKind.ENVELOPE_TICKER -> {
+                val scroll = ((column + (phaseNow * 2f).toInt()) % 7)
+                abs(ny - 0.5f) < 0.2f && (scroll == 1 || scroll == 5 || row == rows / 2)
+            }
+            PixelAnimationKind.BATTERY_WINGS -> {
+                abs(ny - (0.5f - abs(nx - 0.5f) * 0.8f)) < 0.1f && (column + row) % 2 == 0
+            }
+            PixelAnimationKind.WIND_TURBINE_BLADES -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val angle = kotlin.math.atan2(dy, dx) + phaseNow
+                kotlin.math.sqrt(dx * dx + dy * dy) < 0.42f && abs(sin(angle * 2f)) < 0.13f
+            }
+            PixelAnimationKind.WATERFALL_SPECTRUM -> {
+                val amp = 0.25f + amplitude * 0.65f * (0.5f + 0.5f * sin(nx * 15f + phaseNow))
+                ny > 1f - amp && (column + row * 2) % 3 != 0
+            }
+            PixelAnimationKind.KALEIDOSCOPE -> {
+                val dx = abs(nx - 0.5f); val dy = abs(ny - 0.5f)
+                val pattern = abs(sin((dx + dy) * 26f + phaseNow))
+                pattern < 0.2f && (row + column) % 2 == 0
+            }
+            PixelAnimationKind.VU_METER -> {
+                val radius = kotlin.math.sqrt((nx - 0.5f) * (nx - 0.5f) + (ny - 0.8f) * (ny - 0.8f))
+                radius in 0.25f..0.47f && ny < 0.82f && abs(sin(kotlin.math.atan2(ny - 0.8f, nx - 0.5f) * 2f + phaseNow)) < 0.2f
+            }
+            PixelAnimationKind.FIREWORKS_CONFETTI -> {
+                val seed = (column * 13 + row * 23) % 31
+                val age = (phaseNow * 0.15f + seed * 0.033f) % 1f
+                abs(nx - (0.5f + 0.35f * sin(seed.toFloat()))) < 0.08f && abs(ny - (0.45f + age * age * 0.5f)) < 0.08f
+            }
+            PixelAnimationKind.CHARGING_ARC -> {
+                val arc = abs(sin(nx * 31f + phaseNow * 3f))
+                arc < 0.22f && ny > 0.25f && ny < 0.78f && ((column + row) % 3 != 0)
+            }
+            PixelAnimationKind.MAGMA_COOL -> {
+                val cool = progress
+                val crack = abs(sin(nx * 23f + ny * 17f + phaseNow * 0.2f))
+                ny > 0.2f && crack < 0.18f + cool * 0.22f
+            }
+            PixelAnimationKind.DIGITAL_PUDDLE -> {
+                val level = (phaseNow * 0.08f) % 0.7f
+                ny > 0.75f - level + 0.04f * sin(nx * 12f + phaseNow) && (column * 3 + row) % 4 != 0
+            }
+            PixelAnimationKind.SOLAR_PANEL -> {
+                val shimmer = (nx * 0.7f + ny * 0.4f + phaseNow * 0.06f) % 0.4f
+                (column % 3 != 0 && row % 2 == 0) || shimmer < 0.05f
+            }
+            PixelAnimationKind.PARACHUTE_DROP -> {
+                val fall = (phaseNow * 0.1f) % 1f
+                abs(nx - 0.5f) < (0.08f + fall * 0.06f) && abs(ny - fall) < 0.11f ||
+                    abs(ny - (fall - 0.12f)) < 0.06f && abs(nx - 0.5f) < 0.3f
+            }
+            PixelAnimationKind.FOOTSTEPS -> {
+                val side = (column / 4) % 2
+                val stepPhase = (phaseNow * 1.2f + side * Math.PI.toFloat()) % (2f * Math.PI.toFloat())
+                abs(ny - (0.72f - 0.25f * abs(sin(stepPhase)))) < 0.1f && column % 4 < 2
+            }
+            PixelAnimationKind.ODOMETER -> {
+                val digit = (phaseNow.toInt() + column / 4) % 10
+                ny > 0.2f && ny < 0.8f && (row + digit) % 4 == 0
+            }
+            PixelAnimationKind.CHECKERED_FLAG -> {
+                val wave = 0.5f + 0.1f * sin(nx * 12f + phaseNow)
+                ny > wave && (row + column) % 2 == 0
+            }
+            PixelAnimationKind.PORTAL_GATE -> {
+                val dx = nx - (0.5f + 0.04f * sin(phaseNow)); val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                abs(radius - 0.28f) < 0.08f && abs(sin(kotlin.math.atan2(dy, dx) * 4f + phaseNow)) > 0.25f
+            }
+            PixelAnimationKind.WIFI_TOWER -> {
+                val dx = nx - 0.5f; val dy = ny - 0.85f
+                val r = kotlin.math.sqrt(dx * dx + dy * dy)
+                abs(r - (0.15f + (phaseNow * 0.1f % 0.5f))) < 0.055f && dy < 0f
+            }
+            PixelAnimationKind.CELLULAR_BARS -> {
+                val bars = ((column * 5) % 13) / 13f
+                nx < 0.25f + progress * 0.65f && ny > 1f - bars && column % 3 == 0
+            }
+            PixelAnimationKind.FIREWALL_WALL -> {
+                ny > 1f - progress && (row % 2 == 0 || column % 3 == 0)
+            }
+            PixelAnimationKind.SCREENSHOT_SHUTTER -> {
+                val dx = abs(nx - 0.5f); val dy = abs(ny - 0.5f)
+                abs(dx - dy) < 0.09f || (dx < 0.06f && dy < 0.06f && abs(sin(phaseNow)) > 0.5f)
+            }
+            PixelAnimationKind.SUN_DIAL -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                abs(radius - 0.18f) < 0.08f || (abs(sin(kotlin.math.atan2(dy, dx) * 8f + phaseNow)) < 0.18f && radius < 0.46f)
+            }
+            PixelAnimationKind.VOLUME_STAIRCASE -> {
+                val level = (progress * columns).toInt()
+                column < level && ny > 1f - (column.toFloat() / columns) && (column + row) % 3 != 0
+            }
+            PixelAnimationKind.PROXIMITY_CURTAIN -> {
+                val inset = (phaseNow * 0.1f) % 0.38f
+                (nx < inset || nx > 1f - inset) && (row + column) % 2 == 0
+            }
+            PixelAnimationKind.CURTAIN_PART -> {
+                val gap = (phaseNow * 0.1f) % 0.5f
+                (nx < 0.5f - gap || nx > 0.5f + gap) && (column % 2 == 0)
+            }
+            PixelAnimationKind.IRIS_APERTURE -> {
+                val radius = kotlin.math.sqrt((nx - 0.5f) * (nx - 0.5f) + (ny - 0.5f) * (ny - 0.5f))
+                radius < (phaseNow * 0.09f) % 0.55f && abs(sin(kotlin.math.atan2(ny - 0.5f, nx - 0.5f) * 6f)) > 0.25f
+            }
+            PixelAnimationKind.TETRIS_LINE_CLEAR -> {
+                row == rows - 2 && abs(sin(phaseNow * 4f)) > 0.35f || ny > 0.72f && (row + column) % 3 != 0
+            }
+            PixelAnimationKind.ACCORDION -> {
+                val pleat = 0.5f + 0.38f * sin(nx * 22f + phaseNow)
+                abs(ny - pleat) < 0.09f || column % 5 == 0
+            }
+            PixelAnimationKind.VERTICAL_SLATS -> {
+                val open = abs(sin(phaseNow * 0.6f))
+                column % 4 == 0 && (ny < 0.5f - open * 0.25f || ny > 0.5f + open * 0.25f)
+            }
         }
         val lit = spriteRows?.let { rowsData ->
             val sy = (row * rowsData.size / rows).coerceIn(0, rowsData.lastIndex)

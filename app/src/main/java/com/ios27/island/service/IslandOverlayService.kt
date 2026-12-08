@@ -11,7 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
-import android.hardware.camera2.CameraManager
+import com.ios27.island.hardware.SystemTorchMonitor
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
@@ -57,7 +57,8 @@ class IslandOverlayService : AccessibilityService() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private val lifecycleOwner = OverlayLifecycleOwner()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var torchEnabled = false
+    private var torchMonitor: SystemTorchMonitor? = null
+    private var torchStateJob: kotlinx.coroutines.Job? = null
     private var lastChargingState: Boolean? = null
     private var lastForegroundPackage: String? = null
     private var audioManager: AudioManager? = null
@@ -186,6 +187,10 @@ class IslandOverlayService : AccessibilityService() {
         lifecycleOwner.onResume()
 
         wireActionCallbacks()
+        torchMonitor = SystemTorchMonitor(applicationContext)
+        torchStateJob = serviceScope.launch {
+            torchMonitor?.enabled?.collect { IslandStateBus.setTorchState(it) }
+        }
         telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
         telemetryMonitor.start()
         telemetryJob = serviceScope.launch {
@@ -407,19 +412,16 @@ class IslandOverlayService : AccessibilityService() {
     }
 
     private fun toggleFlashlight() {
-        runCatching {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = cm.cameraIdList.firstOrNull() ?: return
-            torchEnabled = !torchEnabled
-            cm.setTorchMode(cameraId, torchEnabled)
-            IslandStateBus.setTorchState(torchEnabled)
+        val monitor = torchMonitor ?: return
+        val requestedState = !monitor.enabled.value
+        monitor.setEnabled(requestedState).onSuccess {
             IslandStateBus.upsertActivity(
                 LiveActivityItem.SystemAlert(
                     id = "sys_torch",
                     category = "flashlight",
-                    title = if (torchEnabled) "Flashlight On" else "Flashlight Off",
+                    title = if (requestedState) "Flashlight On" else "Flashlight Off",
                     detail = "Action Notch",
-                    accentHex = if (torchEnabled) 0xFFFBBF24 else 0xFF94A3B8,
+                    accentHex = if (requestedState) 0xFFFBBF24 else 0xFF94A3B8,
                     expiresAt = temporaryExpiry(IslandConfigStore.config.value, 2400L)
                 )
             )
@@ -552,6 +554,10 @@ class IslandOverlayService : AccessibilityService() {
         runCatching { unregisterReceiver(systemEventReceiver) }
         runCatching { audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback) }
         audioManager = null
+        torchStateJob?.cancel()
+        torchStateJob = null
+        torchMonitor?.close()
+        torchMonitor = null
         telemetryJob?.cancel()
         telemetryJob = null
         if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()

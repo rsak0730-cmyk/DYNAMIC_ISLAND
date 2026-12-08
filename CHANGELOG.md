@@ -1,0 +1,17 @@
+# Dynamic Island Upgrade Changelog
+
+## Implemented
+- Added adaptive launcher icon resources and legacy raster launcher icons for mdpi through xxxhdpi densities, using the existing midnight/navy and cyan island branding.
+- Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. Expanded state timers restart when live activity state changes. Existing temporary notification/system-alert expiry continues to restore the underlying live activity.
+- Fixed media/notification ordering so actively playing media remains the main activity and a notification is exposed as a temporary secondary pill. Notification banners expire without removing the media session.
+- Changed AnimatedContent size clipping and applied the capsule's rounded clip at the content boundary to avoid rectangular crossfade/size-transform artifacts over the glass background.
+- Added a lightweight foreground-app icon indicator, including launcher/home identification, driven by accessibility window-state events and with a persisted setting to turn it off.
+- Added animated battery glyph feedback on charger connect/disconnect and retained battery percent display. Duplicate battery broadcasts do not retrigger connect/disconnect effects because only state transitions create alerts.
+- Added master and per-category toggles for notification, charging, and share sound effects; effects use Android system sound playback rather than taking audio focus.
+- Added a metadata-less playback fallback when an active MediaSession reports PLAYING. It displays a neutral audio indicator and animated waveform rather than fabricated track metadata.
+- Added a drag-receiving visual state and MIME-aware Android Sharesheet handoff for dropped URI/text ClipData where the source app exposes compatible drag content.
+
+## Platform limitations / verification
+- Cross-app drag is not universal: source apps must expose Android drag ClipData and compatible MIME types. URI access remains subject to the source app's grant/permission behavior and system policy.
+- Foreground app detection depends on the user enabling the app's Accessibility service. Media-session fallback depends on supported playback state being exposed by the player and notification-listener access.
+- This sandbox has no Java, Android SDK, or Gradle executable, so an APK build, runtime device tests, and the requested Samsung Galaxy A14/One UI verification could not be performed here.

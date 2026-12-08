@@ -268,6 +268,9 @@ fun IslandCustomizerDashboard() {
                 LabeledSlider("Dual-Bubble Split Gap", cfg.splitBubbleGap, 2f..20f, "${cfg.splitBubbleGap.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(splitBubbleGap = v) }
                 }
+                LabeledSlider("Auto-collapse expanded island", cfg.autoCollapseSeconds, 0f..30f, if (cfg.autoCollapseSeconds == 0f) "Off" else "${cfg.autoCollapseSeconds.roundToInt()} sec", accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(autoCollapseSeconds = v) }
+                }
             }
 
             // 4. Liquid Glass & Spring Motion Studio
@@ -325,6 +328,24 @@ fun IslandCustomizerDashboard() {
                 }
                 ToggleRow("Tactile Haptic Feedback", cfg.enableHaptics, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(enableHaptics = v) }
+                }
+                ToggleRow("Animated Foreground App Icon", cfg.enableForegroundAppIndicator, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(enableForegroundAppIndicator = v) }
+                }
+                ToggleRow("Sound Effects", cfg.soundEffectsEnabled, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundEffectsEnabled = v) }
+                }
+                ToggleRow("Open / Close Sound", cfg.soundOnOpenClose, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnOpenClose = v) }
+                }
+                ToggleRow("Notification Sound", cfg.soundOnNotifications, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnNotifications = v) }
+                }
+                ToggleRow("Charging / Unplug Sound", cfg.soundOnCharging, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnCharging = v) }
+                }
+                ToggleRow("Drag & Share Sound", cfg.soundOnSharing, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnSharing = v) }
                 }
             }
 

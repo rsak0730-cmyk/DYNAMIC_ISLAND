@@ -57,6 +57,7 @@ class IslandOverlayService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var torchEnabled = false
     private var lastChargingState: Boolean? = null
+    private var lastForegroundPackage: String? = null
 
     private val bankingPackages = setOf(
         "com.google.android.apps.nbu.paisa.user", // Google Pay
@@ -82,6 +83,7 @@ class IslandOverlayService : AccessibilityService() {
                     val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
 
                     if (lastChargingState != null && isCharging != lastChargingState && isCharging) {
+                        if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnCharging) playIslandSound()
                         IslandStateBus.upsertActivity(
                             LiveActivityItem.SystemAlert(
                                 id = "sys_battery",
@@ -91,6 +93,19 @@ class IslandOverlayService : AccessibilityService() {
                                 percent = pct,
                                 accentHex = 0xFF34D399,
                                 expiresAt = System.currentTimeMillis() + 3800L
+                            )
+                        )
+                    } else if (lastChargingState == true && !isCharging) {
+                        if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnCharging) playIslandSound()
+                        IslandStateBus.upsertActivity(
+                            LiveActivityItem.SystemAlert(
+                                id = "sys_battery",
+                                category = "battery",
+                                title = "Charger Disconnected",
+                                detail = "$pct% battery",
+                                percent = pct,
+                                accentHex = 0xFF60A5FA,
+                                expiresAt = System.currentTimeMillis() + 2600L
                             )
                         )
                     } else if (!isCharging && pct in 1..15 && lastChargingState == null) {
@@ -202,6 +217,42 @@ class IslandOverlayService : AccessibilityService() {
             }
         }
 
+        view.setOnDragListener { _, event ->
+            when (event.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                    val description = event.clipDescription
+                    description != null && (description.hasMimeType("image/*") ||
+                        description.hasMimeType("video/*") || description.hasMimeType("text/plain") ||
+                        description.hasMimeType("application/*"))
+                }
+                android.view.DragEvent.ACTION_DRAG_ENTERED -> {
+                    IslandStateBus.setReceivingDrop(true)
+                    true
+                }
+                android.view.DragEvent.ACTION_DRAG_EXITED, android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                    IslandStateBus.setReceivingDrop(false)
+                    true
+                }
+                android.view.DragEvent.ACTION_DROP -> {
+                    IslandStateBus.setReceivingDrop(false)
+                    val clip = event.clipData ?: return@setOnDragListener false
+                    val uris = ArrayList<android.net.Uri>()
+                    for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(uris::add)
+                    val text = if (uris.isEmpty()) clip.getItemAt(0).coerceToText(this)?.toString() else null
+                    val share = if (uris.size > 1) Intent(Intent.ACTION_SEND_MULTIPLE) else Intent(Intent.ACTION_SEND)
+                    share.type = event.clipDescription?.getMimeType(0) ?: "*/*"
+                    if (uris.size > 1) share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    else if (uris.size == 1) share.putExtra(Intent.EXTRA_STREAM, uris.first())
+                    else share.putExtra(Intent.EXTRA_TEXT, text)
+                    share.clipData = clip
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { startActivity(Intent.createChooser(share, "Share from Dynamic Island").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onSuccess { if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnSharing) playIslandSound() }
+                        .isSuccess
+                }
+                else -> true
+            }
+        }
         overlayView = view
         runCatching { windowManager.addView(view, params) }
     }
@@ -210,6 +261,10 @@ class IslandOverlayService : AccessibilityService() {
         serviceScope.launch {
             IslandConfigStore.config.collect { cfg ->
                 updateWindowPosition(cfg)
+                if (!cfg.enableForegroundAppIndicator) {
+                    IslandStateBus.setForegroundApp(null)
+                    lastForegroundPackage = null
+                }
             }
         }
         serviceScope.launch {
@@ -230,6 +285,12 @@ class IslandOverlayService : AccessibilityService() {
     }
 
     private fun wireActionCallbacks() {
+        IslandStateBus.onIslandModeChanged = { oldMode, newMode ->
+            val cfg = IslandConfigStore.config.value
+            val opened = newMode == IslandMode.EXPANDED && oldMode != IslandMode.EXPANDED
+            val closed = oldMode == IslandMode.EXPANDED && newMode != IslandMode.EXPANDED
+            if (cfg.soundEffectsEnabled && cfg.soundOnOpenClose && (opened || closed)) playIslandSound()
+        }
         IslandStateBus.onExecuteGesture = { action ->
             when (action) {
                 IslandGestureAction.EXPAND_ISLAND -> {
@@ -336,6 +397,10 @@ class IslandOverlayService : AccessibilityService() {
         }
     }
 
+    private fun playIslandSound() {
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
+    }
+
     private fun registerSystemReceivers() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -353,6 +418,22 @@ class IslandOverlayService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotBlank() && pkg != packageName && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
+                lastForegroundPackage = pkg
+                serviceScope.launch(Dispatchers.IO) {
+                    val app = runCatching {
+                        val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+                            ?.activityInfo?.packageName
+                        val label = if (pkg == home) "Home" else packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                        val drawable = packageManager.getApplicationIcon(pkg)
+                        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) drawable.bitmap else Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { b ->
+                            val canvas = Canvas(b); drawable.setBounds(0, 0, 64, 64); drawable.draw(canvas)
+                        }
+                        QuickAppShortcut(label, pkg, bitmap)
+                    }.getOrNull()
+                    IslandStateBus.setForegroundApp(app)
+                }
+            }
             val cfg = IslandConfigStore.config.value
             val isBanking = cfg.autoHideOnBankingApps && bankingPackages.contains(pkg)
             val isLandscape = cfg.autoHideInLandscape &&
@@ -376,6 +457,7 @@ class IslandOverlayService : AccessibilityService() {
         overlayView?.let { runCatching { windowManager.removeView(it) } }
         lifecycleOwner.onDestroy()
         serviceScope.cancel()
+        IslandStateBus.onIslandModeChanged = null
         super.onDestroy()
     }
 }

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -65,6 +66,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -113,11 +117,18 @@ fun DynamicIslandOverlay() {
         stiffness = cfg.springPreset.stiffness
     )
 
+    LaunchedEffect(ui.mode, ui.primaryActivity?.id, ui.activityRevision, cfg.autoCollapseSeconds) {
+        if (ui.mode == IslandMode.EXPANDED && cfg.autoCollapseSeconds > 0f) {
+            delay((cfg.autoCollapseSeconds * 1000).toLong())
+            if (IslandStateBus.state.value.mode == IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT)
+        }
+    }
+
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
     val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
 
-    val targetWidth = when (ui.mode) {
+    val targetWidth = if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
         IslandMode.IDLE -> cfg.idleWidth.dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
@@ -129,6 +140,7 @@ fun DynamicIslandOverlay() {
         IslandMode.COMPACT -> (cfg.idleHeight + 6f).dp
         IslandMode.EXPANDED -> when (primary) {
             is LiveActivityItem.Media -> 182.dp
+            is LiveActivityItem.AudioIndicator -> 118.dp
             is LiveActivityItem.NotificationBanner -> 144.dp
             is LiveActivityItem.ProgressTask -> 132.dp
             is LiveActivityItem.SystemAlert -> 114.dp
@@ -149,6 +161,7 @@ fun DynamicIslandOverlay() {
     val accentColor = remember(primary, cfg.accentColorHex) {
         when (primary) {
             is LiveActivityItem.Media -> Color(primary.dominantColor)
+            is LiveActivityItem.AudioIndicator -> Color(cfg.accentColorHex)
             is LiveActivityItem.SystemAlert -> Color(primary.accentHex)
             is LiveActivityItem.NotificationBanner -> if (primary.isCall) Color(0xFF34D399) else Color(cfg.accentColorHex)
             else -> Color(cfg.accentColorHex)
@@ -197,6 +210,7 @@ fun DynamicIslandOverlay() {
                         brush = liquidRimBrush(cfg, accentColor, shimmerShift),
                         shape = shape
                     )
+                    .clip(shape)
                     .pointerInput(ui.mode, cfg.swipeDownAction) {
                         detectDragGestures(
                             onDragStart = { dragX = 0f; dragY = 0f },
@@ -273,11 +287,13 @@ fun DynamicIslandOverlay() {
                     transitionSpec = {
                         (fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)))
                             .togetherWith(fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)))
+                            .using(SizeTransform(clip = false))
                     },
+                    modifier = Modifier.fillMaxSize().clip(shape),
                     label = "islandBody"
                 ) { (mode, _, _) ->
                     when (mode) {
-                        IslandMode.IDLE -> IdlePillContent(isTorchOn = ui.isTorchOn)
+                        IslandMode.IDLE -> IdlePillContent(isTorchOn = ui.isTorchOn, foregroundApp = ui.foregroundApp.takeIf { cfg.enableForegroundAppIndicator })
                         IslandMode.COMPACT -> CompactActivityContent(item = primary, accent = accentColor)
                         IslandMode.EXPANDED -> ExpandedActivityContent(
                             item = primary,
@@ -293,6 +309,24 @@ fun DynamicIslandOverlay() {
                         )
                     }
                 }
+
+                AnimatedVisibility(
+                    visible = ui.isReceivingDrop,
+                    modifier = Modifier.align(Alignment.Center),
+                    enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.88f),
+                    exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.9f)
+                ) {
+                    Text(
+                        text = "Release to share",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF0E7490).copy(alpha = 0.92f))
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
             }
 
             // Dual-Activity Detached Split Bubble (iOS 27 Multi-Tasking)
@@ -302,20 +336,39 @@ fun DynamicIslandOverlay() {
                 exit = scaleOut(tween(160)) + fadeOut()
             ) {
                 val bubbleSize = (cfg.idleHeight + 6f).dp
+                val bubbleWidth = if (secondary is LiveActivityItem.NotificationBanner) 112.dp else bubbleSize
+                val bubbleShape = RoundedCornerShape(bubbleSize / 2)
                 Box(
                     modifier = Modifier
-                        .size(bubbleSize)
-                        .shadow(8.dp, CircleShape)
-                        .clip(CircleShape)
+                        .width(bubbleWidth)
+                        .height(bubbleSize)
+                        .shadow(8.dp, bubbleShape)
+                        .clip(bubbleShape)
                         .background(liquidBackgroundBrush(cfg, accentColor, shimmerShift))
-                        .border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), CircleShape)
+                        .border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape)
                         .clickable {
                             if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             IslandStateBus.cycleActivity(1)
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    SecondaryBubbleIcon(item = secondary, accent = accentColor)
+                    if (secondary is LiveActivityItem.NotificationBanner) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                if (secondary.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,
+                                contentDescription = "Notification",
+                                tint = if (secondary.isCall) Color(0xFF34D399) else accentColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(secondary.title, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        SecondaryBubbleIcon(item = secondary, accent = accentColor)
+                    }
                 }
             }
         }
@@ -380,7 +433,7 @@ private fun liquidRimBrush(cfg: IslandConfig, accent: Color, shift: Float): Brus
 }
 
 @Composable
-private fun IdlePillContent(isTorchOn: Boolean) {
+private fun IdlePillContent(isTorchOn: Boolean, foregroundApp: com.ios27.island.data.QuickAppShortcut? = null) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -395,6 +448,26 @@ private fun IdlePillContent(isTorchOn: Boolean) {
                 tint = Color(0xFFFBBF24),
                 modifier = Modifier.size(14.dp)
             )
+        } else if (foregroundApp?.icon != null) {
+            val pulse = rememberInfiniteTransition(label = "foregroundIconPulse")
+            val scale by pulse.animateFloat(0.88f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "iconPulse")
+            AnimatedContent(
+                targetState = foregroundApp,
+                transitionSpec = { fadeIn(tween(140)).togetherWith(fadeOut(tween(100))) },
+                modifier = Modifier.size(16.dp).graphicsLayer(scaleX = scale, scaleY = scale).clip(CircleShape),
+                label = "foregroundAppChange"
+            ) { app ->
+                if (app?.icon != null) {
+                    Image(
+                        bitmap = app.icon.asImageBitmap(),
+                        contentDescription = app.label,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Spacer(Modifier.fillMaxSize())
+                }
+            }
         } else {
             Spacer(modifier = Modifier.size(8.dp))
         }
@@ -448,6 +521,13 @@ private fun CompactActivityContent(item: LiveActivityItem?, accent: Color) {
                 AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
             }
 
+            is LiveActivityItem.AudioIndicator -> {
+                Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Audio playback", color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
+            }
+
             is LiveActivityItem.NotificationBanner -> {
                 Icon(
                     imageVector = if (item.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,
@@ -492,7 +572,11 @@ private fun CompactActivityContent(item: LiveActivityItem?, accent: Color) {
                     "flashlight" -> Icons.Rounded.FlashlightOn
                     else -> Icons.Rounded.VolumeUp
                 }
-                Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+                if (item.category == "battery" && (item.title == "Charging" || item.title == "Charger Disconnected")) {
+                    AnimatedBatteryGlyph(accent, 18.dp)
+                } else {
+                    Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = item.title,
@@ -616,6 +700,21 @@ private fun ExpandedActivityContent(
                 }
             }
 
+            is LiveActivityItem.AudioIndicator -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(30.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text("Audio playback", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
+                }
+                Icon(Icons.Rounded.Close, "Collapse", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.End).size(22.dp).clickable { onCollapse() })
+            }
+
             is LiveActivityItem.NotificationBanner -> {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     if (item.icon != null) {
@@ -727,6 +826,9 @@ private fun ExpandedActivityContent(
                         Text(item.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text(item.detail, color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    if (item.category == "battery" && (item.title == "Charging" || item.title == "Charger Disconnected")) {
+                        AnimatedBatteryGlyph(accent, 24.dp)
+                    }
                     if (item.percent != null) {
                         MiniCircularProgress(progress = item.percent / 100f, color = accent, size = 38.dp)
                     }
@@ -828,6 +930,7 @@ private fun QuickLauncherContent(
 private fun SecondaryBubbleIcon(item: LiveActivityItem?, accent: Color) {
     when (item) {
         is LiveActivityItem.Media -> Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(16.dp))
+        is LiveActivityItem.AudioIndicator -> AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)
         is LiveActivityItem.ProgressTask -> MiniCircularProgress(progress = item.progress, color = Color(0xFFFBBF24), size = 20.dp)
         is LiveActivityItem.NotificationBanner -> Icon(
             if (item.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,
@@ -836,6 +939,23 @@ private fun SecondaryBubbleIcon(item: LiveActivityItem?, accent: Color) {
         is LiveActivityItem.SystemAlert -> Icon(Icons.Rounded.BatteryChargingFull, null, tint = accent, modifier = Modifier.size(16.dp))
         null -> Unit
     }
+}
+
+@Composable
+private fun AnimatedBatteryGlyph(color: Color, size: Dp) {
+    val transition = rememberInfiniteTransition(label = "batteryPulse")
+    val scale by transition.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "batteryScale"
+    )
+    Icon(
+        Icons.Rounded.BatteryChargingFull,
+        contentDescription = "Charging status",
+        tint = color,
+        modifier = Modifier.size(size).graphicsLayer(scaleX = scale, scaleY = scale)
+    )
 }
 
 @Composable

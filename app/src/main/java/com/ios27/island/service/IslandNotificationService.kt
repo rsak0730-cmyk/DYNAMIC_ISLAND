@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -65,6 +66,7 @@ class IslandNotificationService : NotificationListenerService() {
             publishMediaState()
         } else {
             IslandStateBus.removeActivity("media")
+            IslandStateBus.removeActivity("media_fallback")
         }
     }
 
@@ -75,7 +77,19 @@ class IslandNotificationService : NotificationListenerService() {
         val pb = controller.playbackState
 
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        if (title.isNullOrBlank()) return
+        if (title.isNullOrBlank()) {
+            IslandStateBus.removeActivity("media")
+            if (pb?.state == PlaybackState.STATE_PLAYING) {
+                IslandStateBus.upsertActivity(
+                    LiveActivityItem.AudioIndicator(packageName = controller.packageName),
+                    autoShowCompact = true
+                )
+            } else {
+                IslandStateBus.removeActivity("media_fallback")
+            }
+            return
+        }
+        IslandStateBus.removeActivity("media_fallback")
 
         val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
@@ -179,9 +193,13 @@ class IslandNotificationService : NotificationListenerService() {
                 contentIntent = notif.contentIntent,
                 isCall = isCall,
                 actionLabels = actions.mapNotNull { it.title?.toString() },
-                actionIntents = actions.mapNotNull { it.actionIntent }
+                actionIntents = actions.mapNotNull { it.actionIntent },
+                expiresAt = System.currentTimeMillis() + if (isCall) 30_000L else 5_000L
             )
         )
+        if (cfg.soundEffectsEnabled && cfg.soundOnNotifications) {
+            runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

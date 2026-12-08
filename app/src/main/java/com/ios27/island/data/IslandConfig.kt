@@ -52,6 +52,13 @@ data class IslandConfig(
     val accentColorHex: Long = 0xFF38BDF8,
     val enableHaptics: Boolean = true,
     val showIdlePill: Boolean = true,
+    val autoCollapseSeconds: Float = 6f,
+    val enableForegroundAppIndicator: Boolean = true,
+    val soundEffectsEnabled: Boolean = false,
+    val soundOnOpenClose: Boolean = true,
+    val soundOnNotifications: Boolean = true,
+    val soundOnCharging: Boolean = true,
+    val soundOnSharing: Boolean = true,
     // Action Notch / Gesture Controls
     val singleTapAction: IslandGestureAction = IslandGestureAction.OPEN_APP,
     val doubleTapAction: IslandGestureAction = IslandGestureAction.TOGGLE_FLASHLIGHT,
@@ -96,6 +103,13 @@ object IslandConfigStore {
             accentColorHex = prefs.getLong("accentColorHex", 0xFF38BDF8),
             enableHaptics = prefs.getBoolean("enableHaptics", true),
             showIdlePill = prefs.getBoolean("showIdlePill", true),
+            autoCollapseSeconds = prefs.getFloat("autoCollapseSeconds", 6f).coerceIn(0f, 30f),
+            enableForegroundAppIndicator = prefs.getBoolean("enableForegroundAppIndicator", true),
+            soundEffectsEnabled = prefs.getBoolean("soundEffectsEnabled", false),
+            soundOnOpenClose = prefs.getBoolean("soundOnOpenClose", true),
+            soundOnNotifications = prefs.getBoolean("soundOnNotifications", true),
+            soundOnCharging = prefs.getBoolean("soundOnCharging", true),
+            soundOnSharing = prefs.getBoolean("soundOnSharing", true),
             singleTapAction = runCatching {
                 IslandGestureAction.valueOf(prefs.getString("singleTapAction", IslandGestureAction.OPEN_APP.name)!!)
             }.getOrDefault(IslandGestureAction.OPEN_APP),
@@ -138,6 +152,13 @@ object IslandConfigStore {
             putLong("accentColorHex", updated.accentColorHex)
             putBoolean("enableHaptics", updated.enableHaptics)
             putBoolean("showIdlePill", updated.showIdlePill)
+            putFloat("autoCollapseSeconds", updated.autoCollapseSeconds)
+            putBoolean("enableForegroundAppIndicator", updated.enableForegroundAppIndicator)
+            putBoolean("soundEffectsEnabled", updated.soundEffectsEnabled)
+            putBoolean("soundOnOpenClose", updated.soundOnOpenClose)
+            putBoolean("soundOnNotifications", updated.soundOnNotifications)
+            putBoolean("soundOnCharging", updated.soundOnCharging)
+            putBoolean("soundOnSharing", updated.soundOnSharing)
             putString("singleTapAction", updated.singleTapAction.name)
             putString("doubleTapAction", updated.doubleTapAction.name)
             putString("longPressAction", updated.longPressAction.name)

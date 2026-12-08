@@ -28,6 +28,12 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val contentIntent: PendingIntent? = null
     ) : LiveActivityItem(id, priority = 30)
 
+    data class AudioIndicator(
+        override val id: String = "media_fallback",
+        val packageName: String,
+        val isPlaying: Boolean = true
+    ) : LiveActivityItem(id, priority = 40)
+
     data class NotificationBanner(
         override val id: String,
         val packageName: String,
@@ -39,7 +45,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val contentIntent: PendingIntent? = null,
         val isCall: Boolean = false,
         val actionLabels: List<String> = emptyList(),
-        val actionIntents: List<PendingIntent> = emptyList()
+        val actionIntents: List<PendingIntent> = emptyList(),
+        val expiresAt: Long = System.currentTimeMillis() + 5000L
     ) : LiveActivityItem(id, priority = if (isCall) 100 else 75)
 
     data class ProgressTask(
@@ -74,7 +81,10 @@ data class IslandUiState(
     val activeIndex: Int = 0,
     val isHiddenBySmartRule: Boolean = false,
     val isTorchOn: Boolean = false,
-    val quickApps: List<QuickAppShortcut> = emptyList()
+    val quickApps: List<QuickAppShortcut> = emptyList(),
+    val foregroundApp: QuickAppShortcut? = null,
+    val isReceivingDrop: Boolean = false,
+    val activityRevision: Long = 0L
 ) {
     val primaryActivity: LiveActivityItem?
         get() = activities.getOrNull(activeIndex.coerceIn(0, (activities.size - 1).coerceAtLeast(0)))
@@ -96,11 +106,17 @@ object IslandStateBus {
     var onMediaSeek: ((Long) -> Unit)? = null
     var onExecuteGesture: ((IslandGestureAction) -> Unit)? = null
     var onLaunchPackage: ((String) -> Unit)? = null
+    var onIslandModeChanged: ((IslandMode, IslandMode) -> Unit)? = null
 
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
         _state.update { current ->
             val filtered = current.activities.filterNot { it.id == item.id }
-            val sorted = (filtered + item).sortedByDescending { it.priority }
+            val sorted = (filtered + item).sortedByDescending { activity ->
+                when {
+                    activity is LiveActivityItem.Media && activity.isPlaying -> 85
+                    else -> activity.priority
+                }
+            }
             val nextMode = when {
                 current.mode == IslandMode.EXPANDED || current.mode == IslandMode.QUICK_LAUNCHER -> current.mode
                 autoShowCompact -> IslandMode.COMPACT
@@ -109,7 +125,8 @@ object IslandStateBus {
             current.copy(
                 activities = sorted,
                 activeIndex = 0,
-                mode = nextMode
+                mode = nextMode,
+                activityRevision = current.activityRevision + 1
             )
         }
     }
@@ -125,7 +142,8 @@ object IslandStateBus {
             current.copy(
                 activities = remaining,
                 activeIndex = 0,
-                mode = nextMode
+                mode = nextMode,
+                activityRevision = current.activityRevision + 1
             )
         }
     }
@@ -134,24 +152,29 @@ object IslandStateBus {
         val now = System.currentTimeMillis()
         _state.update { current ->
             val remaining = current.activities.filterNot {
-                it is LiveActivityItem.SystemAlert && now >= it.expiresAt
+                (it is LiveActivityItem.SystemAlert && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt)
             }
             if (remaining.size == current.activities.size) return@update current
             current.copy(
                 activities = remaining,
                 activeIndex = 0,
-                mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode
+                mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode,
+                activityRevision = current.activityRevision + 1
             )
         }
     }
 
     fun setMode(mode: IslandMode) {
+        val previous = _state.value.mode
         _state.update { current ->
             val resolved = if (mode == IslandMode.COMPACT && current.activities.isEmpty()) {
                 IslandMode.IDLE
             } else mode
             current.copy(mode = resolved)
         }
+        val currentMode = _state.value.mode
+        if (previous != currentMode) onIslandModeChanged?.invoke(previous, currentMode)
     }
 
     fun cycleActivity(delta: Int) {
@@ -172,6 +195,14 @@ object IslandStateBus {
 
     fun setQuickApps(apps: List<QuickAppShortcut>) {
         _state.update { it.copy(quickApps = apps) }
+    }
+
+    fun setForegroundApp(app: QuickAppShortcut?) {
+        _state.update { it.copy(foregroundApp = app) }
+    }
+
+    fun setReceivingDrop(receiving: Boolean) {
+        _state.update { it.copy(isReceivingDrop = receiving) }
     }
 
     // Live Preview / Test Simulators for the Customization Panel

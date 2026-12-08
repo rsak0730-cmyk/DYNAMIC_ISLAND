@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ios27.island.automation.AutomationControlsScreen
+import com.ios27.island.automation.OnboardingWizardScreen
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
@@ -212,6 +214,8 @@ fun IslandCustomizerDashboard() {
             PixelCustomizerScreen(accent)
             SocialSyncIslandUi(accent)
             IslandMiniWidgets(accent)
+            OnboardingWizardScreen()
+            AutomationControlsScreen()
 
             // 2. Live Animation Test Studio
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {

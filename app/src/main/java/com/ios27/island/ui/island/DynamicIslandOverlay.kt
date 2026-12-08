@@ -131,10 +131,8 @@ fun DynamicIslandOverlay() {
     if (!cfg.enabled || ui.isHiddenBySmartRule) return
     if (ui.mode == IslandMode.IDLE && !cfg.showIdlePill) return
 
-    val springSpecDp = spring<Dp>(
-        dampingRatio = cfg.springPreset.dampingRatio,
-        stiffness = cfg.springPreset.stiffness
-    )
+    val springSpecDp = spring<Dp>(dampingRatio = 0.68f, stiffness = 380f)
+    val glowShader = remember { IslandSdfGlowShader.create() }
 
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
@@ -172,8 +170,8 @@ fun DynamicIslandOverlay() {
     }
 
     val targetCorner = when (ui.mode) {
-        IslandMode.IDLE, IslandMode.COMPACT -> cfg.cornerRadius.dp
-        IslandMode.EXPANDED, IslandMode.QUICK_LAUNCHER -> (cfg.cornerRadius + 10f).coerceAtMost(42f).dp
+        IslandMode.IDLE, IslandMode.COMPACT -> 50.dp
+        IslandMode.EXPANDED, IslandMode.QUICK_LAUNCHER -> 28.dp
     }
 
     val animWidth by animateDpAsState(targetWidth, springSpecDp, label = "islandWidth")
@@ -206,7 +204,18 @@ fun DynamicIslandOverlay() {
     var dragY by remember { mutableFloatStateOf(0f) }
 
     Box(
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier
+            .curvedIslandGlow(
+                shader = glowShader,
+                width = animWidth,
+                height = animHeight,
+                cornerRadius = animCorner,
+                primary = accentColor,
+                secondary = Color(ui.deviceTelemetry.rimColorHex),
+                intensity = (cfg.borderGlowIntensity * 0.55f).coerceIn(0f, 0.55f),
+                timeSeconds = shimmerShift * 6.28318f
+            )
+            .padding(18.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Row(

@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -207,6 +208,7 @@ class IslandOverlayService : AccessibilityService() {
     }
 
     private fun attachOverlayWindow() {
+        if (overlayView?.isAttachedToWindow == true) return
         val density = resources.displayMetrics.density
         val cfg = IslandConfigStore.config.value
 
@@ -248,7 +250,14 @@ class IslandOverlayService : AccessibilityService() {
         dragController = controller
         IslandStateBus.onStartStashDrag = { id -> controller.startDragOut(id) }
         overlayView = view
-        runCatching { windowManager.addView(view, params) }
+        try {
+            windowManager.addView(view, params)
+        } catch (error: RuntimeException) {
+            overlayView = null
+            IslandStateBus.onStartStashDrag = null
+            dragController = null
+            Log.e(TAG, "Unable to attach Dynamic Island accessibility overlay", error)
+        }
     }
 
     private fun observeConfigAndTimers() {
@@ -516,6 +525,10 @@ class IslandOverlayService : AccessibilityService() {
         IslandStateBus.onStartStashDrag = null
         dragController = null
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "IslandOverlayService"
     }
 }
 

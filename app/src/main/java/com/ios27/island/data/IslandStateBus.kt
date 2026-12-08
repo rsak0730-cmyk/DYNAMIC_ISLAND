@@ -1,0 +1,235 @@
+package com.ios27.island.data
+
+import android.app.PendingIntent
+import android.graphics.Bitmap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class IslandMode {
+    IDLE,
+    COMPACT,
+    EXPANDED,
+    QUICK_LAUNCHER
+}
+
+sealed class LiveActivityItem(open val id: String, open val priority: Int) {
+    data class Media(
+        override val id: String = "media",
+        val packageName: String,
+        val title: String,
+        val artist: String,
+        val isPlaying: Boolean,
+        val positionMs: Long,
+        val durationMs: Long,
+        val albumArt: Bitmap? = null,
+        val dominantColor: Long = 0xFF38BDF8,
+        val contentIntent: PendingIntent? = null
+    ) : LiveActivityItem(id, priority = 30)
+
+    data class NotificationBanner(
+        override val id: String,
+        val packageName: String,
+        val appName: String,
+        val title: String,
+        val message: String,
+        val timestamp: Long = System.currentTimeMillis(),
+        val icon: Bitmap? = null,
+        val contentIntent: PendingIntent? = null,
+        val isCall: Boolean = false,
+        val actionLabels: List<String> = emptyList(),
+        val actionIntents: List<PendingIntent> = emptyList()
+    ) : LiveActivityItem(id, priority = if (isCall) 100 else 75)
+
+    data class ProgressTask(
+        override val id: String,
+        val packageName: String,
+        val title: String,
+        val subtitle: String,
+        val progress: Float, // 0f..1f
+        val contentIntent: PendingIntent? = null
+    ) : LiveActivityItem(id, priority = 50)
+
+    data class SystemAlert(
+        override val id: String,
+        val category: String, // "battery", "bluetooth", "ringer", "flashlight"
+        val title: String,
+        val detail: String,
+        val percent: Int? = null,
+        val accentHex: Long = 0xFF34D399,
+        val expiresAt: Long = System.currentTimeMillis() + 3600L
+    ) : LiveActivityItem(id, priority = 90)
+}
+
+data class QuickAppShortcut(
+    val label: String,
+    val packageName: String,
+    val icon: Bitmap?
+)
+
+data class IslandUiState(
+    val mode: IslandMode = IslandMode.IDLE,
+    val activities: List<LiveActivityItem> = emptyList(),
+    val activeIndex: Int = 0,
+    val isHiddenBySmartRule: Boolean = false,
+    val isTorchOn: Boolean = false,
+    val quickApps: List<QuickAppShortcut> = emptyList()
+) {
+    val primaryActivity: LiveActivityItem?
+        get() = activities.getOrNull(activeIndex.coerceIn(0, (activities.size - 1).coerceAtLeast(0)))
+
+    val secondaryActivity: LiveActivityItem?
+        get() = if (activities.size >= 2) {
+            activities.filterIndexed { idx, _ -> idx != activeIndex.coerceIn(0, activities.lastIndex) }.firstOrNull()
+        } else null
+}
+
+object IslandStateBus {
+    private val _state = MutableStateFlow(IslandUiState())
+    val state: StateFlow<IslandUiState> = _state.asStateFlow()
+
+    // Callbacks wired by IslandNotificationService & IslandOverlayService
+    var onMediaPlayPause: (() -> Unit)? = null
+    var onMediaNext: (() -> Unit)? = null
+    var onMediaPrev: (() -> Unit)? = null
+    var onMediaSeek: ((Long) -> Unit)? = null
+    var onExecuteGesture: ((IslandGestureAction) -> Unit)? = null
+    var onLaunchPackage: ((String) -> Unit)? = null
+
+    fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
+        _state.update { current ->
+            val filtered = current.activities.filterNot { it.id == item.id }
+            val sorted = (filtered + item).sortedByDescending { it.priority }
+            val nextMode = when {
+                current.mode == IslandMode.EXPANDED || current.mode == IslandMode.QUICK_LAUNCHER -> current.mode
+                autoShowCompact -> IslandMode.COMPACT
+                else -> current.mode
+            }
+            current.copy(
+                activities = sorted,
+                activeIndex = 0,
+                mode = nextMode
+            )
+        }
+    }
+
+    fun removeActivity(id: String) {
+        _state.update { current ->
+            val remaining = current.activities.filterNot { it.id == id }
+            val nextMode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) {
+                IslandMode.IDLE
+            } else {
+                current.mode
+            }
+            current.copy(
+                activities = remaining,
+                activeIndex = 0,
+                mode = nextMode
+            )
+        }
+    }
+
+    fun pruneExpiredAlerts() {
+        val now = System.currentTimeMillis()
+        _state.update { current ->
+            val remaining = current.activities.filterNot {
+                it is LiveActivityItem.SystemAlert && now >= it.expiresAt
+            }
+            if (remaining.size == current.activities.size) return@update current
+            current.copy(
+                activities = remaining,
+                activeIndex = 0,
+                mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode
+            )
+        }
+    }
+
+    fun setMode(mode: IslandMode) {
+        _state.update { current ->
+            val resolved = if (mode == IslandMode.COMPACT && current.activities.isEmpty()) {
+                IslandMode.IDLE
+            } else mode
+            current.copy(mode = resolved)
+        }
+    }
+
+    fun cycleActivity(delta: Int) {
+        _state.update { current ->
+            if (current.activities.size <= 1) return@update current
+            val next = (current.activeIndex + delta).mod(current.activities.size)
+            current.copy(activeIndex = next)
+        }
+    }
+
+    fun setSmartHidden(hidden: Boolean) {
+        _state.update { it.copy(isHiddenBySmartRule = hidden) }
+    }
+
+    fun setTorchState(on: Boolean) {
+        _state.update { it.copy(isTorchOn = on) }
+    }
+
+    fun setQuickApps(apps: List<QuickAppShortcut>) {
+        _state.update { it.copy(quickApps = apps) }
+    }
+
+    // Live Preview / Test Simulators for the Customization Panel
+    fun triggerDemoMusic() {
+        upsertActivity(
+            LiveActivityItem.Media(
+                packageName = "com.spotify.music",
+                title = "Midnight Liquid Glass",
+                artist = "iOS 27 Spatial Audio",
+                isPlaying = true,
+                positionMs = 74_000L,
+                durationMs = 218_000L,
+                dominantColor = 0xFF38BDF8
+            )
+        )
+    }
+
+    fun triggerDemoTimer() {
+        upsertActivity(
+            LiveActivityItem.ProgressTask(
+                id = "demo_timer",
+                packageName = "com.sec.android.app.clockpackage",
+                title = "Workout Timer",
+                subtitle = "04:32 remaining",
+                progress = 0.68f
+            )
+        )
+    }
+
+    fun triggerDemoCall() {
+        upsertActivity(
+            LiveActivityItem.NotificationBanner(
+                id = "demo_call",
+                packageName = "com.samsung.android.dialer",
+                appName = "Phone",
+                title = "Alex Rivera",
+                message = "Incoming Voice Call...",
+                isCall = true,
+                actionLabels = listOf("Decline", "Accept")
+            )
+        )
+    }
+
+    fun triggerDemoCharging() {
+        upsertActivity(
+            LiveActivityItem.SystemAlert(
+                id = "sys_battery",
+                category = "battery",
+                title = "Super Fast Charging",
+                detail = "86% Charged",
+                percent = 86,
+                accentHex = 0xFF34D399,
+                expiresAt = System.currentTimeMillis() + 5000L
+            )
+        )
+    }
+
+    fun clearDemos() {
+        _state.update { it.copy(activities = emptyList(), mode = IslandMode.IDLE, activeIndex = 0) }
+    }
+}

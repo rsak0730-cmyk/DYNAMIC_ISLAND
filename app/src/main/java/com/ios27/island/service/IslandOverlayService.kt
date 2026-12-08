@@ -237,11 +237,10 @@ class IslandOverlayService : AccessibilityService() {
 
         view.setOnDragListener { _, event ->
             when (event.action) {
-                android.view.DragEvent.ACTION_DRAG_STARTED -> {
-                    val description = event.clipDescription
-                    description != null && (description.hasMimeType("image/*") ||
-                        description.hasMimeType("video/*") || description.hasMimeType("text/plain") ||
-                        description.hasMimeType("application/*"))
+                android.view.DragEvent.ACTION_DRAG_STARTED -> event.clipDescription != null
+                android.view.DragEvent.ACTION_DRAG_LOCATION -> {
+                    IslandStateBus.setReceivingDrop(true)
+                    true
                 }
                 android.view.DragEvent.ACTION_DRAG_ENTERED -> {
                     IslandStateBus.setReceivingDrop(true)
@@ -255,16 +254,40 @@ class IslandOverlayService : AccessibilityService() {
                     IslandStateBus.setReceivingDrop(false)
                     val clip = event.clipData ?: return@setOnDragListener false
                     val uris = ArrayList<android.net.Uri>()
-                    for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(uris::add)
-                    val text = if (uris.isEmpty()) clip.getItemAt(0).coerceToText(this)?.toString() else null
-                    val share = if (uris.size > 1) Intent(Intent.ACTION_SEND_MULTIPLE) else Intent(Intent.ACTION_SEND)
-                    share.type = event.clipDescription?.getMimeType(0) ?: "*/*"
-                    if (uris.size > 1) share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    else if (uris.size == 1) share.putExtra(Intent.EXTRA_STREAM, uris.first())
-                    else share.putExtra(Intent.EXTRA_TEXT, text)
+                    val textParts = ArrayList<String>()
+                    for (index in 0 until clip.itemCount) {
+                        val item = clip.getItemAt(index)
+                        val uri = item.uri ?: item.intent?.data
+                        if (uri != null) uris.add(uri)
+                        else item.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }?.let(textParts::add)
+                    }
+                    if (uris.isEmpty() && textParts.isEmpty()) return@setOnDragListener false
+
+                    val share = when {
+                        uris.size > 1 -> Intent(Intent.ACTION_SEND_MULTIPLE)
+                        else -> Intent(Intent.ACTION_SEND)
+                    }
+                    val resolvedMime = uris.firstOrNull()?.let { uri -> runCatching { contentResolver.getType(uri) }.getOrNull() }
+                    val describedMime = event.clipDescription?.getMimeType(0)
+                        ?.takeIf { it.contains('/') && it != "text/uri-list" }
+                    share.type = when {
+                        uris.isEmpty() -> "text/plain"
+                        resolvedMime != null -> resolvedMime
+                        describedMime != null -> describedMime
+                        else -> "*/*"
+                    }
+                    when {
+                        uris.size > 1 -> share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        uris.size == 1 -> share.putExtra(Intent.EXTRA_STREAM, uris.first())
+                    }
+                    if (textParts.isNotEmpty()) share.putExtra(Intent.EXTRA_TEXT, textParts.joinToString("\n"))
                     share.clipData = clip
                     share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { startActivity(Intent.createChooser(share, "Share from Dynamic Island").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    val chooser = Intent.createChooser(share, "Share dropped content").apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        clipData = clip
+                    }
+                    runCatching { startActivity(chooser) }
                         .onSuccess { if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnSharing) playIslandSound() }
                         .isSuccess
                 }

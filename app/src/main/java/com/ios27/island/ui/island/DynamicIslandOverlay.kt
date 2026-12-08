@@ -109,8 +109,9 @@ import com.ios27.island.data.LiveActivityItem
 import com.ios27.island.data.DeviceTelemetry
 import com.ios27.island.data.ChargingPhase
 import kotlin.math.abs
-import java.time.LocalTime
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -132,14 +133,14 @@ fun DynamicIslandOverlay() {
     val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
 
     val targetWidth = if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
-        IslandMode.IDLE -> cfg.idleWidth.dp
+        IslandMode.IDLE -> maxOf(cfg.idleWidth, 170f).dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
         IslandMode.QUICK_LAUNCHER -> cfg.expandedWidth.dp
     }
 
     val targetHeight = when (ui.mode) {
-        IslandMode.IDLE -> cfg.idleHeight.dp
+        IslandMode.IDLE -> maxOf(cfg.idleHeight, 52f).dp
         IslandMode.COMPACT -> (cfg.idleHeight + 6f).dp
         IslandMode.EXPANDED -> when (primary) {
             is LiveActivityItem.Media -> 182.dp
@@ -474,28 +475,22 @@ private fun IdlePillContent(
     audioActive: Boolean = false,
     onLaunchApp: (String) -> Unit = {}
 ) {
-    var clockTime by remember { mutableStateOf(LocalTime.now()) }
-    val clockFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    var clockTime by remember { mutableStateOf(LocalDateTime.now()) }
+    val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault()) }
+    val dateFormat = remember { DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()) }
     LaunchedEffect(Unit) {
         while (true) {
-            clockTime = LocalTime.now()
+            clockTime = LocalDateTime.now()
             delay(1000L - (System.currentTimeMillis() % 1000L))
         }
     }
     Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (isTorchOn) {
-            Icon(
-                imageVector = Icons.Rounded.FlashlightOn,
-                contentDescription = null,
-                tint = Color(0xFFFBBF24),
-                modifier = Modifier.size(14.dp)
-            )
+            Icon(Icons.Rounded.FlashlightOn, contentDescription = "Torch on", tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp))
         } else if (foregroundApp?.icon != null) {
             AppIconPillComponent(
                 foregroundApp = foregroundApp,
@@ -509,24 +504,35 @@ private fun IdlePillContent(
                 audioActive = audioActive,
                 onLaunchApp = onLaunchApp
             )
-        } else {
-            Spacer(modifier = Modifier.size(8.dp))
         }
-        Text(
-            text = clockTime.format(clockFormat),
-            color = Color(0xFF7DD3FC),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = 0.35.sp,
-            modifier = Modifier.padding(horizontal = 3.dp)
-        )
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (isTorchOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f))
-        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = clockTime.format(timeFormat),
+                color = Color(0xFFF2F4F7),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 0.15.sp,
+                maxLines = 1
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(clockTime.format(dateFormat), color = Color(0xFFA7AFBA), fontSize = 9.sp, maxLines = 1)
+                Icon(
+                    Icons.Rounded.BatteryChargingFull,
+                    contentDescription = if (telemetry.isCharging) "Charging" else "Battery",
+                    tint = if (telemetry.isCharging) Color(0xFF70C8B5) else Color(0xFFA7AFBA),
+                    modifier = Modifier.size(12.dp)
+                )
+                val chargeLabel = if (telemetry.isCharging && telemetry.chargeWatts > 0f) {
+                    "${telemetry.batteryPercent}% · ${"%.1f".format(Locale.getDefault(), telemetry.chargeWatts)}W"
+                } else "${telemetry.batteryPercent}%"
+                Text(chargeLabel, color = Color(0xFFC4CAD2), fontSize = 9.sp, maxLines = 1)
+            }
+        }
     }
 }
 

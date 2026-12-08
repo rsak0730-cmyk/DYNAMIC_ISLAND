@@ -57,6 +57,8 @@ class IslandOverlayService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
     private var overlayView: ComposeView? = null
+    private var overlayAttached = false
+    private var serviceConnected = false
     private var dragController: IslandDragController? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val lifecycleOwner = OverlayLifecycleOwner()
@@ -184,6 +186,11 @@ class IslandOverlayService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (serviceConnected) {
+            attachOverlayWindow()
+            return
+        }
+        serviceConnected = true
         IslandConfigStore.init(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
@@ -208,7 +215,10 @@ class IslandOverlayService : AccessibilityService() {
     }
 
     private fun attachOverlayWindow() {
-        if (overlayView?.isAttachedToWindow == true) return
+        if (overlayAttached || overlayView?.isAttachedToWindow == true) {
+            overlayAttached = true
+            return
+        }
         val density = resources.displayMetrics.density
         val cfg = IslandConfigStore.config.value
 
@@ -252,7 +262,9 @@ class IslandOverlayService : AccessibilityService() {
         overlayView = view
         try {
             windowManager.addView(view, params)
+            overlayAttached = true
         } catch (error: RuntimeException) {
+            overlayAttached = false
             overlayView = null
             IslandStateBus.onStartStashDrag = null
             dragController = null
@@ -519,6 +531,9 @@ class IslandOverlayService : AccessibilityService() {
         telemetryJob = null
         if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()
         overlayView?.let { runCatching { windowManager.removeView(it) } }
+        overlayView = null
+        overlayAttached = false
+        serviceConnected = false
         lifecycleOwner.onDestroy()
         serviceScope.cancel()
         IslandStateBus.onIslandModeChanged = null

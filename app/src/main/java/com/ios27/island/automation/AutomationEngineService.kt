@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.util.Log
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -18,6 +20,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.time.LocalTime
@@ -53,7 +56,27 @@ class AutomationEngineService : Service(), SensorEventListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildNotification())
+        try {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (error: SecurityException) {
+            Log.e(TAG, "Unable to start local automation foreground service", error)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        } catch (error: IllegalStateException) {
+            Log.e(TAG, "Automation foreground service start was rejected", error)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (!registered) {
             registered = true
             runCatching { connectivity.registerDefaultNetworkCallback(callback) }
@@ -129,6 +152,7 @@ class AutomationEngineService : Service(), SensorEventListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val TAG = "AutomationEngineService"
         const val ACTION_START = "com.ios27.island.automation.START"
         const val ACTION_STOP = "com.ios27.island.automation.STOP"
         const val ACTION_STATE_CHANGED = "com.ios27.island.automation.STATE_CHANGED"

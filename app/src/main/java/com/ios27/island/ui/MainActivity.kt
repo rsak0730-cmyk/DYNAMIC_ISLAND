@@ -122,9 +122,9 @@ fun IslandCustomizerDashboard() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasAccessibility = isAccessibilityEnabled(context)
-                hasNotificationAccess = isNotificationListenerEnabled(context)
-                hasBatteryIgnore = isIgnoringBatteryOptimizations(context)
+                hasAccessibility = runCatching { isAccessibilityEnabled(context) }.getOrDefault(false)
+                hasNotificationAccess = runCatching { isNotificationListenerEnabled(context) }.getOrDefault(false)
+                hasBatteryIgnore = runCatching { isIgnoringBatteryOptimizations(context) }.getOrDefault(false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -545,28 +545,28 @@ private fun DemoChip(label: String, bg: Color, onClick: () -> Unit) {
     }
 }
 
-private fun isAccessibilityEnabled(context: Context): Boolean {
+private fun isAccessibilityEnabled(context: Context): Boolean = runCatching {
     val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
     val enabled = Settings.Secure.getString(
         context.contentResolver,
         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
+    ) ?: return@runCatching false
     val splitter = TextUtils.SimpleStringSplitter(':')
     splitter.setString(enabled)
     while (splitter.hasNext()) {
-        if (splitter.next().equals(expected, ignoreCase = true)) return true
+        if (splitter.next().equals(expected, ignoreCase = true)) return@runCatching true
     }
-    return false
-}
+    false
+}.getOrDefault(false)
 
-private fun isNotificationListenerEnabled(context: Context): Boolean {
+private fun isNotificationListenerEnabled(context: Context): Boolean = runCatching {
     val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
-    return flat.contains(expected, ignoreCase = true)
-}
+    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return@runCatching false
+    flat.split(':').any { it.equals(expected, ignoreCase = true) }
+}.getOrDefault(false)
 
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    return pm.isIgnoringBatteryOptimizations(context.packageName)
-}
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) true
+    else (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+        ?.isIgnoringBatteryOptimizations(context.packageName) == true
+}.getOrDefault(false)

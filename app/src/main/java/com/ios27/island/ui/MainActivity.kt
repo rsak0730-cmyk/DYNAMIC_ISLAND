@@ -205,6 +205,8 @@ fun IslandCustomizerDashboard() {
                 }
             }
 
+            OgAiManagerCard(context)
+
             // 2. Live Animation Test Studio
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {
                 Text(
@@ -402,7 +404,7 @@ fun IslandCustomizerDashboard() {
 }
 
 @Composable
-private fun GlassCard(
+internal fun GlassCard(
     title: String,
     icon: ImageVector,
     accent: Color,

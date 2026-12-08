@@ -19,10 +19,14 @@ object CallNotificationParser {
             audioManager.mode == AudioManager.MODE_IN_COMMUNICATION
         val ongoing = (hasActiveAction && !hasAnswerAction) || chronometer || inCallAudioMode
 
-        val caller = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals("Call", true) }
+        // CallStyle notifications expose the actual contact as Person; EXTRA_TITLE often
+        // contains generic state text such as "Ongoing call" and should not mask the caller.
+        val caller = extras?.getParcelable<android.app.Person>(Notification.EXTRA_CALL_PERSON)?.name?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }
             ?: extras?.getParcelable<android.app.Person>("android.callPerson")?.name?.toString()?.trim()
                 ?.takeIf { it.isNotEmpty() }
+            ?: extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("Call", true) && !it.contains("ongoing call", true) }
             ?: "Call"
         val status = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
             ?.takeIf { it.isNotEmpty() } ?: if (ongoing) "Ongoing call" else "Incoming Call"

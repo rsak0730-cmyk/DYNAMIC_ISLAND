@@ -367,8 +367,8 @@ fun DynamicIslandOverlay() {
                         .height(bubbleSize)
                         .shadow(8.dp, bubbleShape)
                         .clip(bubbleShape)
-                        .background(if (showChargingSecondary) Color.Transparent else liquidBackgroundBrush(cfg, accentColor, shimmerShift))
-                        .border(if (showChargingSecondary) 0.dp else 1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape)
+                        .then(if (showChargingSecondary) Modifier else Modifier.background(liquidBackgroundBrush(cfg, accentColor, shimmerShift)))
+                        .then(if (showChargingSecondary) Modifier else Modifier.border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape))
                         .clickable {
                             if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             IslandStateBus.cycleActivity(1)
@@ -1006,7 +1006,7 @@ private fun MiniCircularProgress(progress: Float, color: Color, size: Dp = 20.dp
 }
 
 @Composable
-private fun PillButton(
+internal fun PillButton(
     label: String,
     bg: Color,
     modifier: Modifier = Modifier,

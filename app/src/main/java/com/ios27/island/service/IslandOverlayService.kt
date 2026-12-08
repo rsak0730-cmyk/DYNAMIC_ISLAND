@@ -14,6 +14,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -270,7 +271,15 @@ class IslandOverlayService : AccessibilityService() {
         serviceScope.launch {
             while (isActive) {
                 IslandStateBus.pruneExpiredAlerts()
-                delay(500L)
+                val cfg = IslandConfigStore.config.value
+                val state = IslandStateBus.state.value
+                if (state.mode == IslandMode.EXPANDED && cfg.autoCollapseSeconds > 0f &&
+                    state.expandedAtMillis > 0L &&
+                    SystemClock.elapsedRealtime() - state.expandedAtMillis >= (cfg.autoCollapseSeconds * 1000).toLong()
+                ) {
+                    IslandStateBus.setMode(IslandMode.COMPACT)
+                }
+                delay(250L)
             }
         }
     }

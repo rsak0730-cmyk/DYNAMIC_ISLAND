@@ -71,6 +71,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -101,6 +103,8 @@ import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.LiveActivityItem
 import kotlin.math.abs
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -116,13 +120,6 @@ fun DynamicIslandOverlay() {
         dampingRatio = cfg.springPreset.dampingRatio,
         stiffness = cfg.springPreset.stiffness
     )
-
-    LaunchedEffect(ui.mode, ui.primaryActivity?.id, ui.activityRevision, cfg.autoCollapseSeconds) {
-        if (ui.mode == IslandMode.EXPANDED && cfg.autoCollapseSeconds > 0f) {
-            delay((cfg.autoCollapseSeconds * 1000).toLong())
-            if (IslandStateBus.state.value.mode == IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT)
-        }
-    }
 
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
@@ -434,6 +431,14 @@ private fun liquidRimBrush(cfg: IslandConfig, accent: Color, shift: Float): Brus
 
 @Composable
 private fun IdlePillContent(isTorchOn: Boolean, foregroundApp: com.ios27.island.data.QuickAppShortcut? = null) {
+    var clockTime by remember { mutableStateOf(LocalTime.now()) }
+    val clockFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockTime = LocalTime.now()
+            delay(1000L - (System.currentTimeMillis() % 1000L))
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -471,6 +476,15 @@ private fun IdlePillContent(isTorchOn: Boolean, foregroundApp: com.ios27.island.
         } else {
             Spacer(modifier = Modifier.size(8.dp))
         }
+        Text(
+            text = clockTime.format(clockFormat),
+            color = Color(0xFF7DD3FC),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.35.sp,
+            modifier = Modifier.padding(horizontal = 3.dp)
+        )
         Box(
             modifier = Modifier
                 .size(6.dp)

@@ -2,6 +2,7 @@ package com.ios27.island.data
 
 import android.app.PendingIntent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,7 +85,8 @@ data class IslandUiState(
     val quickApps: List<QuickAppShortcut> = emptyList(),
     val foregroundApp: QuickAppShortcut? = null,
     val isReceivingDrop: Boolean = false,
-    val activityRevision: Long = 0L
+    val activityRevision: Long = 0L,
+    val expandedAtMillis: Long = 0L
 ) {
     val primaryActivity: LiveActivityItem?
         get() = activities.getOrNull(activeIndex.coerceIn(0, (activities.size - 1).coerceAtLeast(0)))
@@ -110,6 +112,7 @@ object IslandStateBus {
 
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val filtered = current.activities.filterNot { it.id == item.id }
             val sorted = (filtered + item).sortedWith(
                 compareByDescending<LiveActivityItem> { activity ->
@@ -125,15 +128,17 @@ object IslandStateBus {
             }
             current.copy(
                 activities = sorted,
-                activeIndex = 0,
+                activeIndex = sorted.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
                 mode = nextMode,
-                activityRevision = current.activityRevision + 1
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (current.mode == IslandMode.EXPANDED) SystemClock.elapsedRealtime() else current.expandedAtMillis
             )
         }
     }
 
     fun removeActivity(id: String) {
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot { it.id == id }
             val nextMode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) {
                 IslandMode.IDLE
@@ -142,9 +147,10 @@ object IslandStateBus {
             }
             current.copy(
                 activities = remaining,
-                activeIndex = 0,
+                activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
                 mode = nextMode,
-                activityRevision = current.activityRevision + 1
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (nextMode == IslandMode.EXPANDED) current.expandedAtMillis else 0L
             )
         }
     }
@@ -152,6 +158,7 @@ object IslandStateBus {
     fun pruneExpiredAlerts() {
         val now = System.currentTimeMillis()
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot {
                 (it is LiveActivityItem.SystemAlert && now >= it.expiresAt) ||
                     (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt)
@@ -159,9 +166,10 @@ object IslandStateBus {
             if (remaining.size == current.activities.size) return@update current
             current.copy(
                 activities = remaining,
-                activeIndex = 0,
+                activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
                 mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode,
-                activityRevision = current.activityRevision + 1
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (remaining.isEmpty()) 0L else current.expandedAtMillis
             )
         }
     }
@@ -172,7 +180,14 @@ object IslandStateBus {
             val resolved = if (mode == IslandMode.COMPACT && current.activities.isEmpty()) {
                 IslandMode.IDLE
             } else mode
-            current.copy(mode = resolved)
+            current.copy(
+                mode = resolved,
+                expandedAtMillis = when {
+                    resolved != IslandMode.EXPANDED -> 0L
+                    current.mode != IslandMode.EXPANDED -> SystemClock.elapsedRealtime()
+                    else -> current.expandedAtMillis
+                }
+            )
         }
         val currentMode = _state.value.mode
         if (previous != currentMode) onIslandModeChanged?.invoke(previous, currentMode)

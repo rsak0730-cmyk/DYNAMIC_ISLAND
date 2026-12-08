@@ -2,10 +2,10 @@
 
 ## Implemented
 - Added adaptive launcher icon resources and legacy raster launcher icons for mdpi through xxxhdpi densities, using the existing midnight/navy and cyan island branding.
-- Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. Expanded state timers restart when live activity state changes. The same configured duration now applies to standard notifications and temporary system alerts; setting Off leaves their short safe defaults.
+- Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. The accessibility service owns a monotonic elapsed-realtime deadline check, so expanded state returns to the normal pill even if Compose timers are interrupted. Temporary notifications/system alerts use the configured timeout; setting Off leaves short safe defaults.
 - Fixed media/notification ordering so actively playing media remains the main activity and a notification is exposed as a temporary secondary pill. Notification banners expire without removing the media session.
 - Changed AnimatedContent size clipping and applied the capsule's rounded clip at the content boundary to avoid rectangular crossfade/size-transform artifacts over the glass background.
-- Added a lightweight foreground-app icon indicator, including launcher/home identification, driven by accessibility window-state events and with a persisted setting to turn it off.
+- Added a lightweight foreground-app icon indicator, including launcher/home identification, driven by accessibility window-state events and with a persisted setting to turn it off. Idle state now shows a live monospaced pixel-style HH:mm clock.
 - Added animated battery glyph feedback on charger connect/disconnect and retained battery percent display. Duplicate battery broadcasts do not retrigger connect/disconnect effects because only state transitions create alerts.
 - Added master and per-category toggles for notification, charging, and share sound effects; effects use Android system sound playback rather than taking audio focus.
 - Added a metadata-less playback fallback when an active MediaSession reports PLAYING. It displays a neutral audio indicator and animated waveform rather than fabricated track metadata.

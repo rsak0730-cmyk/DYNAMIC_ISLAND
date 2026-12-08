@@ -133,7 +133,10 @@ fun DynamicIslandOverlay() {
     if (!cfg.enabled || ui.isHiddenBySmartRule) return
     if (ui.mode == IslandMode.IDLE && !cfg.showIdlePill) return
 
-    val springSpecDp = spring<Dp>(dampingRatio = 0.68f, stiffness = 380f)
+    val springSpecDp = spring<Dp>(
+        dampingRatio = cfg.springPreset.dampingRatio,
+        stiffness = cfg.springPreset.stiffness
+    )
     val glowShader = remember { IslandSdfGlowShader.create() }
 
     val primary = ui.primaryActivity
@@ -148,13 +151,13 @@ fun DynamicIslandOverlay() {
     } else pixelConfig.animation
 
     val targetWidth = if (stashExpanded && ui.mode == IslandMode.IDLE) cfg.expandedWidth.dp else if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
-        IslandMode.IDLE -> maxOf(cfg.idleWidth, 170f).dp
+        IslandMode.IDLE -> cfg.idleWidth.dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
     }
 
     val targetHeight = if (stashExpanded && ui.mode == IslandMode.IDLE) 142.dp else when (ui.mode) {
-        IslandMode.IDLE -> maxOf(cfg.idleHeight, 52f).dp
+        IslandMode.IDLE -> cfg.idleHeight.dp
         IslandMode.COMPACT -> (cfg.idleHeight + 6f).dp
         IslandMode.EXPANDED -> when (primary) {
             is LiveActivityItem.Media -> 182.dp

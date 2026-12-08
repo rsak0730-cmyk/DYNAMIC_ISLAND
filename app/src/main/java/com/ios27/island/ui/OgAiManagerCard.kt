@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -98,7 +100,7 @@ fun OgAiManagerCard(context: Context) {
         }
     }
 
-    GlassCard(title = "OG Local AI", icon = androidx.compose.material.icons.Icons.Rounded.AutoAwesome, accent = Color(0xFF70C8B5)) {
+    GlassCard(title = "OG Local AI", icon = Icons.Rounded.AutoAwesome, accent = Color(0xFF70C8B5)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OgModelProfile.entries.forEach { option ->
                 FilterChip(selected = profile == option, onClick = { profile = option }, label = { Text(option.displayName, fontSize = 11.sp) })

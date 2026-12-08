@@ -72,7 +72,7 @@ object PixelSpriteLibrary {
     fun textRows(text: String, maxCharacters: Int = 12): List<String> {
         val visible = text.take(maxCharacters)
         return (0 until 7).map { row ->
-            visible.joinToString("0") { glyph(it)[row] }
+            visible.asIterable().joinToString("0") { glyph(it)[row] }
         }
     }
 }

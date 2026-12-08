@@ -60,30 +60,30 @@ fun Modifier.curvedIslandGlow(
     val left = (size.width - pillWidth) * 0.5f
     val top = (size.height - pillHeight) * 0.5f
     val radius = cornerRadius.toPx().coerceAtMost(minOf(pillWidth, pillHeight) * 0.5f)
+    val boundedIntensity = intensity.coerceIn(0f, 0.72f)
     if (shader != null && Build.VERSION.SDK_INT >= 33) {
         shader.setFloatUniform("uResolution", size.width, size.height)
         shader.setFloatUniform("uPillSize", pillWidth, pillHeight)
         shader.setFloatUniform("uCornerRadius", radius)
         shader.setFloatUniform("uGlowSpread", 18.dp.toPx())
-        shader.setFloatUniform("uGlowIntensity", intensity.coerceIn(0f, 0.72f))
+        shader.setFloatUniform("uGlowIntensity", boundedIntensity)
         shader.setFloatUniform("uTime", timeSeconds)
         shader.setColorUniform("uPrimaryColor", primary.toArgbCompat())
         shader.setColorUniform("uSecondaryColor", secondary.toArgbCompat())
         val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
         drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
-    } else {
-        // API 26–32 fallback: blurred stroked rounded rectangle, drawn wholly inside the transparent aura margin.
-        val bounds = RectF(left, top, left + pillWidth, top + pillHeight)
-        val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-            color = primary.toArgbCompat()
-            style = NativePaint.Style.STROKE
-            strokeWidth = 5.dp.toPx()
-            alpha = (intensity.coerceIn(0f, 0.72f) * 255f).toInt()
-            maskFilter = BlurMaskFilter(18.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
-        }
-        drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRoundRect(bounds, radius, radius, paint) }
-        paint.maskFilter = null
     }
+    // A second, softer native mask-filter aura softens the SDF edge (and is the complete fallback below API 33).
+    val bounds = RectF(left, top, left + pillWidth, top + pillHeight)
+    val blurPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+        color = primary.toArgbCompat()
+        style = NativePaint.Style.STROKE
+        strokeWidth = 5.dp.toPx()
+        alpha = (boundedIntensity * (if (shader != null && Build.VERSION.SDK_INT >= 33) 0.28f else 0.72f) * 255f).toInt().coerceIn(0, 255)
+        maskFilter = BlurMaskFilter(18.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+    }
+    drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRoundRect(bounds, radius, radius, blurPaint) }
+    blurPaint.maskFilter = null
 }
 
 private fun Color.toArgbCompat(): Int = android.graphics.Color.argb(

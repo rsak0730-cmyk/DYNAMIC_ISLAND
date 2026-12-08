@@ -22,8 +22,8 @@ object IslandSdfGlowShader {
         uniform float uGlowSpread;
         uniform float uGlowIntensity;
         uniform float uTime;
-        uniform half4 uPrimaryColor;
-        uniform half4 uSecondaryColor;
+        uniform color uPrimaryColor;
+        uniform color uSecondaryColor;
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -37,9 +37,9 @@ object IslandSdfGlowShader {
             float falloff = exp(-max(dist, 0.0) / max(uGlowSpread, 1.0)) * outsideMask;
             float angle = atan(p.y, p.x) + uTime * 0.8;
             float blend = 0.5 + 0.5 * sin(angle);
-            half4 glowColor = mix(uPrimaryColor, uSecondaryColor, blend);
+            color glowColor = mix(uPrimaryColor, uSecondaryColor, blend);
             float alpha = clamp(falloff * uGlowIntensity, 0.0, 1.0);
-            return half4(glowColor.rgb * alpha, alpha);
+            return half4(glowColor.r * alpha, glowColor.g * alpha, glowColor.b * alpha, alpha);
         }
     """
     fun create(): RuntimeShader? = if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(SOURCE) }.getOrNull() else null
@@ -61,25 +61,27 @@ fun Modifier.curvedIslandGlow(
     val top = (size.height - pillHeight) * 0.5f
     val radius = cornerRadius.toPx().coerceAtMost(minOf(pillWidth, pillHeight) * 0.5f)
     val boundedIntensity = intensity.coerceIn(0f, 0.72f)
-    if (shader != null && Build.VERSION.SDK_INT >= 33) {
-        shader.setFloatUniform("uResolution", size.width, size.height)
-        shader.setFloatUniform("uPillSize", pillWidth, pillHeight)
-        shader.setFloatUniform("uCornerRadius", radius)
-        shader.setFloatUniform("uGlowSpread", 18.dp.toPx())
-        shader.setFloatUniform("uGlowIntensity", boundedIntensity)
-        shader.setFloatUniform("uTime", timeSeconds)
-        shader.setColorUniform("uPrimaryColor", primary.toArgbCompat())
-        shader.setColorUniform("uSecondaryColor", secondary.toArgbCompat())
-        val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
-        drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
-    }
+    val shaderDrawn = if (shader != null && Build.VERSION.SDK_INT >= 33) {
+        runCatching {
+            shader.setFloatUniform("uResolution", size.width, size.height)
+            shader.setFloatUniform("uPillSize", pillWidth, pillHeight)
+            shader.setFloatUniform("uCornerRadius", radius)
+            shader.setFloatUniform("uGlowSpread", 18.dp.toPx())
+            shader.setFloatUniform("uGlowIntensity", boundedIntensity)
+            shader.setFloatUniform("uTime", timeSeconds)
+            shader.setColorUniform("uPrimaryColor", primary.toArgbCompat())
+            shader.setColorUniform("uSecondaryColor", secondary.toArgbCompat())
+            val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
+            drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
+        }.isSuccess
+    } else false
     // A second, softer native mask-filter aura softens the SDF edge (and is the complete fallback below API 33).
     val bounds = RectF(left, top, left + pillWidth, top + pillHeight)
     val blurPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
         color = primary.toArgbCompat()
         style = NativePaint.Style.STROKE
         strokeWidth = 5.dp.toPx()
-        alpha = (boundedIntensity * (if (shader != null && Build.VERSION.SDK_INT >= 33) 0.28f else 0.72f) * 255f).toInt().coerceIn(0, 255)
+        alpha = (boundedIntensity * (if (shaderDrawn) 0.28f else 0.72f) * 255f).toInt().coerceIn(0, 255)
         maskFilter = BlurMaskFilter(18.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
     }
     drawIntoCanvas { canvas -> canvas.nativeCanvas.drawRoundRect(bounds, radius, radius, blurPaint) }

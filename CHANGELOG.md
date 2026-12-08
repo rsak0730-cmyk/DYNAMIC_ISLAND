@@ -8,7 +8,7 @@
 - Added a lightweight foreground-app icon indicator, including launcher/home identification, driven by accessibility window-state events and with a persisted setting to turn it off. Idle state now shows a live monospaced pixel-style HH:mm clock.
 - Added animated battery glyph feedback on charger connect/disconnect and retained battery percent display. Duplicate battery broadcasts do not retrigger connect/disconnect effects because only state transitions create alerts.
 - Added master and per-category toggles for notification, charging, and share sound effects; effects use Android system sound playback rather than taking audio focus.
-- Added a neutral audio indicator when a MediaSession reports PLAYING without metadata, plus an Android AudioPlaybackCallback fallback for active audio that persists beyond short system sounds. It shows no invented title or artwork.
+- Added a neutral audio indicator when a MediaSession reports PLAYING without metadata, plus an Android AudioPlaybackCallback fallback gated by active music-stream state and a short debounce. It shows no invented title or artwork and ignores brief UI sounds.
 - Added a drag-receiving visual state and MIME-aware Android Sharesheet handoff for dropped URI/text ClipData where the source app exposes compatible drag content.
 
 ## Platform limitations / verification

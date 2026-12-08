@@ -276,7 +276,7 @@ class IslandOverlayService : AccessibilityService() {
                     lastForegroundPackage = null
                 }
                 if (!cfg.enableMediaModule) IslandStateBus.removeActivity("media_fallback")
-                else if (audioManager != null) publishAudioFallback(audioManager?.activePlaybackConfigurations?.isNotEmpty() == true)
+                else if (audioManager != null) publishAudioFallback(isMusicPlaybackActive())
             }
         }
         serviceScope.launch {
@@ -427,9 +427,14 @@ class IslandOverlayService : AccessibilityService() {
             val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             audioManager = manager
             manager.registerAudioPlaybackCallback(audioPlaybackCallback, Handler(Looper.getMainLooper()))
-            publishAudioFallback(manager.activePlaybackConfigurations.isNotEmpty())
+            publishAudioFallback(isMusicPlaybackActive())
         }
     }
+
+    private fun isMusicPlaybackActive(): Boolean = runCatching {
+        val manager = audioManager ?: return false
+        manager.isMusicActive && manager.activePlaybackConfigurations.isNotEmpty()
+    }.getOrDefault(false)
 
     private fun publishAudioFallback(isPlaying: Boolean) {
         if (!IslandConfigStore.config.value.enableMediaModule || !isPlaying) {
@@ -439,9 +444,7 @@ class IslandOverlayService : AccessibilityService() {
         serviceScope.launch {
             // Ignore short system/UI sounds; retain only playback that remains active.
             delay(700L)
-            val stillPlaying = runCatching {
-                audioManager?.activePlaybackConfigurations?.isNotEmpty() == true
-            }.getOrDefault(false)
+            val stillPlaying = isMusicPlaybackActive()
             if (!stillPlaying || !IslandConfigStore.config.value.enableMediaModule) return@launch
             val hasMetadataPlayback = IslandStateBus.state.value.activities
                 .filterIsInstance<LiveActivityItem.Media>()

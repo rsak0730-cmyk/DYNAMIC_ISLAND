@@ -1,6 +1,6 @@
 package com.ios27.island.stash
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Transparent chooser target that immediately copies received streams into the private stash cache. */
-class IslandShareReceiverActivity : Activity() {
+class IslandShareReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         receive(intent)

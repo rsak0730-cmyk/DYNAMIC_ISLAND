@@ -66,7 +66,7 @@ class OgModelDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
                 }
             }
             connection.inputStream.buffered().use { input ->
-                FileOutputStream(partial, append = received > 0L).buffered().use { output ->
+                FileOutputStream(partial, received > 0L).buffered().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE * 16)
                     while (true) {
                         if (isStopped) throw InterruptedException("Download cancelled")

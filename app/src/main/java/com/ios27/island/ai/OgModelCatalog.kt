@@ -26,7 +26,7 @@ enum class OgModelProfile(
         expectedBytes = 584_417_280L,
         sha256 = "1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be",
         licenseNotice = "Gemma 3 is subject to Google’s Gemma Terms of Use and Prohibited Use Policy."
-    )
+    );
 
     fun fileIn(directory: File): File = File(directory, fileName)
 }

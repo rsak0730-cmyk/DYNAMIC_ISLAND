@@ -1,9 +1,19 @@
 package com.ios27.island.ui
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.text.TextUtils
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,14 +54,24 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ios27.island.service.IslandNotificationService
+import com.ios27.island.service.IslandOverlayService
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,8 +108,28 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun IslandCustomizerDashboard() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val cfg by IslandConfigStore.config.collectAsState()
+    var accessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
+    var notificationAccessEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
+    var permissionFeedback by remember { mutableStateOf<String?>(null) }
 
+    fun refreshPermissionState() {
+        accessibilityEnabled = isAccessibilityServiceEnabled(context)
+        notificationAccessEnabled = isNotificationListenerEnabled(context)
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissionState()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionFeedback = if (granted) "Bluetooth access granted." else "Bluetooth alerts need Bluetooth access."
+    }
 
     val accent = Color(cfg.accentColorHex)
 
@@ -138,6 +178,26 @@ fun IslandCustomizerDashboard() {
                     )
                 )
             }
+
+            PermissionManagerCard(
+                context = context,
+                accessibilityEnabled = accessibilityEnabled,
+                notificationAccessEnabled = notificationAccessEnabled,
+                feedback = permissionFeedback,
+                accent = accent,
+                onOpenAccessibility = {
+                    permissionFeedback = openSettings(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
+                onOpenNotificationAccess = {
+                    permissionFeedback = openSettings(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                },
+                onRequestBluetooth = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    ) bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    else permissionFeedback = "Bluetooth access is already granted or not required on this Android version."
+                }
+            )
 
             // PixelMatrixCanvas is composed inside the island capsule itself; this card exposes its style controls.
             PixelCustomizerScreen(accent)
@@ -334,6 +394,92 @@ fun IslandCustomizerDashboard() {
         }
     }
 }
+
+@Composable
+private fun PermissionManagerCard(
+    context: Context,
+    accessibilityEnabled: Boolean,
+    notificationAccessEnabled: Boolean,
+    feedback: String?,
+    accent: Color,
+    onOpenAccessibility: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onRequestBluetooth: () -> Unit
+) {
+    GlassCard(title = "Permission Manager", icon = Icons.Rounded.Refresh, accent = accent) {
+        Text(
+            "Enable Accessibility to load the pill. Notification access adds live alerts; Bluetooth access enables headset alerts.",
+            color = Color(0xFFA7AFBA), fontSize = 12.sp
+        )
+        PermissionActionRow(
+            title = "Accessibility service · required for pill",
+            granted = accessibilityEnabled,
+            accent = accent,
+            actionLabel = if (accessibilityEnabled) "Manage" else "Enable",
+            onClick = onOpenAccessibility
+        )
+        PermissionActionRow(
+            title = "Notification listener · optional",
+            granted = notificationAccessEnabled,
+            accent = accent,
+            actionLabel = if (notificationAccessEnabled) "Manage" else "Enable",
+            onClick = onOpenNotificationAccess
+        )
+        val bluetoothGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        PermissionActionRow(
+            title = "Bluetooth headset alerts · optional",
+            granted = bluetoothGranted,
+            accent = accent,
+            actionLabel = if (bluetoothGranted) "Granted" else "Allow",
+            onClick = onRequestBluetooth
+        )
+        feedback?.let { Text(it, color = accent, fontSize = 11.sp) }
+    }
+}
+
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    granted: Boolean,
+    accent: Color,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(if (granted) "Enabled" else "Not enabled", color = if (granted) Color(0xFF34D399) else Color(0xFFFBBF24), fontSize = 10.sp)
+        }
+        Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = accent.copy(alpha = 0.2f))) {
+            Text(actionLabel, color = Color.White, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun openSettings(context: Context, intent: Intent): String? = runCatching {
+    context.startActivity(intent)
+}.fold({ null }, { "Could not open system settings: ${it.localizedMessage ?: "unknown error"}" })
+
+private fun isAccessibilityServiceEnabled(context: Context): Boolean = runCatching {
+    val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        ?: return@runCatching false
+    val splitter = TextUtils.SimpleStringSplitter(':')
+    splitter.setString(enabled)
+    while (splitter.hasNext()) if (splitter.next().equals(expected, ignoreCase = true)) return@runCatching true
+    false
+}.getOrDefault(false)
+
+private fun isNotificationListenerEnabled(context: Context): Boolean = runCatching {
+    val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return@runCatching false
+    enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+}.getOrDefault(false)
 
 @Composable
 internal fun GlassCard(

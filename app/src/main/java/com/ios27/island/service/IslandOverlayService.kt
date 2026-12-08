@@ -190,27 +190,39 @@ class IslandOverlayService : AccessibilityService() {
             attachOverlayWindow()
             return
         }
-        serviceConnected = true
-        IslandConfigStore.init(applicationContext)
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        try {
+            IslandConfigStore.init(applicationContext)
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            lifecycleOwner.onCreate()
+            lifecycleOwner.onResume()
+            wireActionCallbacks()
+            serviceConnected = true
 
-        lifecycleOwner.onCreate()
-        lifecycleOwner.onResume()
-
-        wireActionCallbacks()
-        torchMonitor = SystemTorchMonitor(applicationContext)
-        torchStateJob = serviceScope.launch {
-            torchMonitor?.enabled?.collect { IslandStateBus.setTorchState(it) }
+            // Attach the core pill before optional sensors and receivers. Optional permission or
+            // hardware failures must not prevent the accessibility overlay from appearing.
+            attachOverlayWindow()
+            runCatching {
+                torchMonitor = SystemTorchMonitor(applicationContext)
+                torchStateJob = serviceScope.launch {
+                    torchMonitor?.enabled?.collect { IslandStateBus.setTorchState(it) }
+                }
+            }.onFailure { Log.w(TAG, "Torch monitor unavailable", it) }
+            runCatching {
+                telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
+                telemetryMonitor.start()
+                telemetryJob = serviceScope.launch {
+                    telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
+                }
+            }.onFailure { Log.w(TAG, "Device telemetry unavailable", it) }
+            runCatching { registerSystemReceivers() }
+                .onFailure { Log.w(TAG, "System event receiver unavailable", it) }
+            runCatching { startPlaybackObserver() }
+                .onFailure { Log.w(TAG, "Playback observer unavailable", it) }
+            observeConfigAndTimers()
+        } catch (error: Exception) {
+            serviceConnected = false
+            Log.e(TAG, "Unable to initialize Dynamic Island accessibility service", error)
         }
-        telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
-        telemetryMonitor.start()
-        telemetryJob = serviceScope.launch {
-            telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
-        }
-        registerSystemReceivers()
-        startPlaybackObserver()
-        attachOverlayWindow()
-        observeConfigAndTimers()
     }
 
     private fun attachOverlayWindow() {
@@ -218,56 +230,57 @@ class IslandOverlayService : AccessibilityService() {
             overlayAttached = true
             return
         }
-        val density = resources.displayMetrics.density
-        val cfg = IslandConfigStore.config.value
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = (cfg.offsetX * density).toInt()
-            y = (cfg.offsetY * density).toInt()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        layoutParams = params
-
-        val view = ComposeView(this).apply {
-            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            clipChildren = false
-            clipToPadding = false
-            setViewTreeLifecycleOwner(lifecycleOwner)
-            setViewTreeViewModelStoreOwner(lifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setContent {
-                DynamicIslandOverlay()
-            }
-        }
-
-        val controller = IslandDragController(IslandStashRepository.get(applicationContext), serviceScope)
-        controller.attach(view)
-        dragController = controller
-        IslandStateBus.onStartStashDrag = { id -> controller.startDragOut(id) }
-        overlayView = view
+        var candidate: ComposeView? = null
         try {
+            val density = resources.displayMetrics.density
+            val cfg = IslandConfigStore.config.value
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = (cfg.offsetX * density).toInt()
+                y = (cfg.offsetY * density).toInt()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            val view = ComposeView(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                clipChildren = false
+                clipToPadding = false
+                setViewTreeLifecycleOwner(lifecycleOwner)
+                setViewTreeViewModelStoreOwner(lifecycleOwner)
+                setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+                setContent { DynamicIslandOverlay() }
+            }
+            candidate = view
+            val controller = IslandDragController(IslandStashRepository.get(applicationContext), serviceScope)
+            controller.attach(view)
             windowManager.addView(view, params)
+            layoutParams = params
+            dragController = controller
+            overlayView = view
+            IslandStateBus.onStartStashDrag = { id -> controller.startDragOut(id) }
             overlayAttached = true
-        } catch (error: RuntimeException) {
+        } catch (error: Exception) {
+            candidate?.let { view ->
+                if (view.isAttachedToWindow) runCatching { windowManager.removeView(view) }
+                runCatching { view.disposeComposition() }
+            }
             overlayAttached = false
             overlayView = null
             IslandStateBus.onStartStashDrag = null
             dragController = null
-            Log.e(TAG, "Unable to attach Dynamic Island accessibility overlay", error)
+            Log.e(TAG, "Unable to attach Dynamic Island accessibility overlay; check that the accessibility service is enabled", error)
         }
     }
 

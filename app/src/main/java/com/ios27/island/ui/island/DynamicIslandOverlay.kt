@@ -210,8 +210,8 @@ fun DynamicIslandOverlay() {
                 width = animWidth,
                 height = animHeight,
                 cornerRadius = animCorner,
-                primary = accentColor,
-                secondary = Color(ui.deviceTelemetry.rimColorHex),
+                primary = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else accentColor,
+                secondary = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else Color(ui.deviceTelemetry.rimColorHex),
                 intensity = (cfg.borderGlowIntensity * 0.55f).coerceIn(0f, 0.55f),
                 timeSeconds = shimmerShift * 6.28318f
             )
@@ -231,8 +231,8 @@ fun DynamicIslandOverlay() {
                     .shadow(
                         elevation = if (ui.mode == IslandMode.EXPANDED) 20.dp else 8.dp,
                         shape = shape,
-                        ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.45f),
-                        spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.55f)
+                        ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.45f),
+                        spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.36f) else accentColor.copy(alpha = 0.55f)
                     )
                     .clip(shape)
                     .background(
@@ -241,7 +241,7 @@ fun DynamicIslandOverlay() {
                     )
                     .then(
                         when {
-                            cfg.themeStyle == IslandThemeStyle.PITCH_BLACK -> Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), shape)
+                            cfg.themeStyle == IslandThemeStyle.PITCH_BLACK -> Modifier.border(1.dp, Color.White.copy(alpha = 0.92f), shape)
                             pixelConfig.displayMode == PixelDisplayMode.FULL_PIXEL -> Modifier.border(1.dp, accentColor.copy(alpha = 0.74f), shape)
                             else -> Modifier.border(1.25.dp, liquidRimBrush(cfg, accentColor, shimmerShift), shape)
                         }

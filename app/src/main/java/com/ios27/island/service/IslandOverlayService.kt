@@ -13,6 +13,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
 import android.os.SystemClock
 import android.os.Build
@@ -59,6 +60,15 @@ class IslandOverlayService : AccessibilityService() {
     private var torchEnabled = false
     private var lastChargingState: Boolean? = null
     private var lastForegroundPackage: String? = null
+    private var audioManager: AudioManager? = null
+
+    private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            publishAudioFallback(configs.any {
+                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+            })
+        }
+    }
 
     private val bankingPackages = setOf(
         "com.google.android.apps.nbu.paisa.user", // Google Pay
@@ -178,6 +188,7 @@ class IslandOverlayService : AccessibilityService() {
         wireActionCallbacks()
         loadQuickLauncherApps()
         registerSystemReceivers()
+        startPlaybackObserver()
         attachOverlayWindow()
         observeConfigAndTimers()
     }
@@ -266,6 +277,10 @@ class IslandOverlayService : AccessibilityService() {
                     IslandStateBus.setForegroundApp(null)
                     lastForegroundPackage = null
                 }
+                if (!cfg.enableMediaModule) IslandStateBus.removeActivity("media_fallback")
+                else if (audioManager != null) publishAudioFallback(audioManager?.activePlaybackConfigurations?.any {
+                    it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+                } == true)
             }
         }
         serviceScope.launch {
@@ -411,6 +426,43 @@ class IslandOverlayService : AccessibilityService() {
         return System.currentTimeMillis() + duration
     }
 
+    private fun startPlaybackObserver() {
+        runCatching {
+            val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioManager = manager
+            manager.registerAudioPlaybackCallback(audioPlaybackCallback, Handler(Looper.getMainLooper()))
+            publishAudioFallback(manager.activePlaybackConfigurations.any {
+                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+            })
+        }
+    }
+
+    private fun publishAudioFallback(isPlaying: Boolean) {
+        if (!IslandConfigStore.config.value.enableMediaModule || !isPlaying) {
+            IslandStateBus.removeActivity("media_fallback")
+            return
+        }
+        serviceScope.launch {
+            // Ignore short system/UI sounds; retain only playback that remains active.
+            delay(700L)
+            val stillPlaying = runCatching {
+                audioManager?.activePlaybackConfigurations?.any {
+                    it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+                } == true
+            }.getOrDefault(false)
+            if (!stillPlaying || !IslandConfigStore.config.value.enableMediaModule) return@launch
+            val hasMetadataPlayback = IslandStateBus.state.value.activities
+                .filterIsInstance<LiveActivityItem.Media>()
+                .any { it.isPlaying }
+            if (!hasMetadataPlayback) {
+                IslandStateBus.upsertActivity(
+                    LiveActivityItem.AudioIndicator(packageName = ""),
+                    autoShowCompact = true
+                )
+            }
+        }
+    }
+
     private fun playIslandSound() {
         runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
     }
@@ -468,6 +520,8 @@ class IslandOverlayService : AccessibilityService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(systemEventReceiver) }
+        runCatching { audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback) }
+        audioManager = null
         overlayView?.let { runCatching { windowManager.removeView(it) } }
         lifecycleOwner.onDestroy()
         serviceScope.cancel()

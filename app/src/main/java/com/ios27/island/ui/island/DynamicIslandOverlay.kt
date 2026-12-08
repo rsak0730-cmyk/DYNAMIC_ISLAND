@@ -137,8 +137,6 @@ fun DynamicIslandOverlay() {
         dampingRatio = cfg.springPreset.dampingRatio,
         stiffness = cfg.springPreset.stiffness
     )
-    val glowShader = remember { IslandSdfGlowShader.create() }
-
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
     val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
@@ -207,18 +205,7 @@ fun DynamicIslandOverlay() {
     var dragY by remember { mutableFloatStateOf(0f) }
 
     Box(
-        modifier = Modifier
-            .curvedIslandGlow(
-                shader = glowShader,
-                width = animWidth,
-                height = animHeight,
-                cornerRadius = animCorner,
-                primary = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else accentColor,
-                secondary = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else Color(ui.deviceTelemetry.rimColorHex),
-                intensity = (cfg.borderGlowIntensity * 0.55f).coerceIn(0f, 0.55f),
-                timeSeconds = shimmerShift * 6.28318f
-            )
-            .padding(18.dp),
+        modifier = Modifier.padding(18.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Row(
@@ -232,10 +219,12 @@ fun DynamicIslandOverlay() {
                     .width(animWidth)
                     .height(animHeight)
                     .shadow(
-                        elevation = if (ui.mode == IslandMode.EXPANDED) 20.dp else 8.dp,
+                        elevation = if (ui.mode == IslandMode.EXPANDED) 22.dp else 12.dp,
                         shape = shape,
-                        ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.45f),
-                        spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.36f) else accentColor.copy(alpha = 0.55f)
+                        ambientColor = (if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else accentColor)
+                            .copy(alpha = (cfg.borderGlowIntensity * 0.30f).coerceIn(0f, 0.30f)),
+                        spotColor = (if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else accentColor)
+                            .copy(alpha = (cfg.borderGlowIntensity * 0.48f).coerceIn(0f, 0.48f))
                     )
                     .clip(shape)
                     .background(
@@ -429,7 +418,7 @@ fun DynamicIslandOverlay() {
                         .then(if (showChargingSecondary) Modifier else Modifier.background(liquidBackgroundBrush(cfg, accentColor, shimmerShift)))
                         .then(
                             if (showChargingSecondary) Modifier
-                            else if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), bubbleShape)
+                            else if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Modifier.border(1.dp, Color.White.copy(alpha = 0.92f), bubbleShape)
                             else Modifier.border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape)
                         )
                         .clickable {

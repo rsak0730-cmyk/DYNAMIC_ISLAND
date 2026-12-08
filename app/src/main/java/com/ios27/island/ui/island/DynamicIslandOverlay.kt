@@ -92,6 +92,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -108,6 +109,10 @@ import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.LiveActivityItem
 import com.ios27.island.data.DeviceTelemetry
 import com.ios27.island.data.ChargingPhase
+import com.ios27.island.pixel.PixelAnimationKind
+import com.ios27.island.pixel.PixelDisplayMode
+import com.ios27.island.pixel.PixelGridCanvas
+import com.ios27.island.pixel.PixelThemeRepository
 import kotlin.math.abs
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -118,6 +123,9 @@ import java.util.Locale
 fun DynamicIslandOverlay() {
     val cfg by IslandConfigStore.config.collectAsState()
     val ui by IslandStateBus.state.collectAsState()
+    val context = LocalContext.current.applicationContext
+    val pixelRepository = remember(context) { PixelThemeRepository(context) }
+    val pixelConfig by pixelRepository.config.collectAsState(initial = com.ios27.island.pixel.PixelThemeConfig())
     val haptic = LocalHapticFeedback.current
 
     if (!cfg.enabled || ui.isHiddenBySmartRule) return
@@ -131,6 +139,13 @@ fun DynamicIslandOverlay() {
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
     val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
+    val pixelEffect = if (pixelConfig.autoAdaptive) when {
+        ui.deviceTelemetry.isCharging -> PixelAnimationKind.CHARGE_FILL
+        ui.isReceivingDrop -> PixelAnimationKind.MATRIX_RAIN
+        ui.deviceTelemetry.musicActive || ui.activities.any { it is LiveActivityItem.Media && it.isPlaying } -> PixelAnimationKind.EQUALIZER
+        primary is LiveActivityItem.ProgressTask -> PixelAnimationKind.DITHER
+        else -> PixelAnimationKind.WAVEFORM
+    } else pixelConfig.animation
 
     val targetWidth = if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
         IslandMode.IDLE -> maxOf(cfg.idleWidth, 170f).dp
@@ -211,12 +226,15 @@ fun DynamicIslandOverlay() {
                         spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.55f)
                     )
                     .clip(shape)
-                    .background(liquidBackgroundBrush(cfg, accentColor, shimmerShift))
+                    .background(
+                        if (pixelConfig.displayMode == PixelDisplayMode.FULL_PIXEL) Brush.verticalGradient(listOf(Color.Black, Color(0xFF05080A)))
+                        else liquidBackgroundBrush(cfg, accentColor, shimmerShift)
+                    )
                     .then(
-                        if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) {
-                            Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), shape)
-                        } else {
-                            Modifier.border(1.25.dp, liquidRimBrush(cfg, accentColor, shimmerShift), shape)
+                        when {
+                            cfg.themeStyle == IslandThemeStyle.PITCH_BLACK -> Modifier.border(2.dp, Color.White.copy(alpha = 0.84f), shape)
+                            pixelConfig.displayMode == PixelDisplayMode.FULL_PIXEL -> Modifier.border(1.dp, accentColor.copy(alpha = 0.74f), shape)
+                            else -> Modifier.border(1.25.dp, liquidRimBrush(cfg, accentColor, shimmerShift), shape)
                         }
                     )
                     .clip(shape)
@@ -274,7 +292,7 @@ fun DynamicIslandOverlay() {
                 contentAlignment = Alignment.Center
             ) {
                 // Specular top glass highlight sheen
-                if (cfg.themeStyle != IslandThemeStyle.PITCH_BLACK) {
+                if (cfg.themeStyle != IslandThemeStyle.PITCH_BLACK && pixelConfig.displayMode != PixelDisplayMode.FULL_PIXEL) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -288,6 +306,23 @@ fun DynamicIslandOverlay() {
                                     )
                                 )
                             )
+                    )
+                }
+
+                if (pixelConfig.displayMode != PixelDisplayMode.GLASS) {
+                    PixelGridCanvas(
+                        modifier = Modifier.fillMaxSize().clip(shape).graphicsLayer {
+                            alpha = if (pixelConfig.displayMode == PixelDisplayMode.HYBRID) 0.48f else 0.92f
+                        },
+                        color = accentColor,
+                        cellSize = pixelConfig.cellSizeDp.dp,
+                        gap = pixelConfig.cellGapDp.dp,
+                        mode = pixelEffect,
+                        progress = if (ui.deviceTelemetry.isCharging) ui.deviceTelemetry.batteryPercent / 100f else 0.52f,
+                        amplitude = if (ui.deviceTelemetry.musicActive || ui.activities.any { it is LiveActivityItem.Media && it.isPlaying }) 0.82f else 0.48f,
+                        tilt = ui.deviceTelemetry.tiltX,
+                        columns = 34,
+                        rows = 8
                     )
                 }
 

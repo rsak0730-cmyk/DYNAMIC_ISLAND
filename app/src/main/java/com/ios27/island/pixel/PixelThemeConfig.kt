@@ -22,7 +22,27 @@ enum class PixelAnimationKind(val label: String) {
     WAVEFORM("Voice waveform"),
     FIREWORKS("Pixel burst"),
     DITHER("Dither dissolve"),
-    SCANLINE("CRT scanline")
+    SCANLINE("CRT scanline"),
+    RIPPLE("Dot-matrix ripple"),
+    WEATHER("Pixel weather"),
+    DNA_HELIX("DNA helix"),
+    SONAR("Sonar radar"),
+    ECG("Pixel heartbeat / ECG"),
+    SKYLINE("City skyline equalizer"),
+    STARFIELD("Warp-speed starfield"),
+    OCEAN_TIDE("Pixel ocean tide"),
+    SPECTROGRAM("Frequency spectrogram"),
+    HEARTBEAT("Pulsing pixel heart"),
+    TESLA_ARC("Tesla coil arc"),
+    SOLAR_GRID("Solar charging grid"),
+    VOLUME_STEPS("Volume staircase"),
+    MORSE("Morse code ticker"),
+    THOUGHT_BUBBLE("Thought bubble"),
+    NAVIGATION("8-bit navigation arrow"),
+    WI_FI_PULSE("Wi-Fi signal pulse"),
+    BATTERY_SHIELD("Energy shield"),
+    PIXEL_SNAKE("Pixel snake"),
+    CHECKERBOARD("Checkerboard transition")
 }
 
 data class PixelThemeConfig(

@@ -133,6 +133,98 @@ private fun DrawScope.drawPixelGrid(
                 val squash = (0.06f + 0.94f * abs(sin(phaseNow * 0.5f))).coerceIn(0.06f, 1f)
                 abs(ny - 0.5f) < squash * 0.5f && (row % 2 == 0 || squash > 0.8f)
             }
+            PixelAnimationKind.RIPPLE -> {
+                val radius = kotlin.math.sqrt((nx - 0.5f) * (nx - 0.5f) + (ny - 0.5f) * (ny - 0.5f))
+                abs((radius * 3.2f - phaseNow / (2f * Math.PI.toFloat()) * 2f) % 1f) < 0.12f
+            }
+            PixelAnimationKind.WEATHER -> {
+                val seed = (column * 17 + row * 31) % 19
+                val fall = (phaseNow * 0.12f + seed * 0.071f) % 1f
+                (abs(nx - (seed / 19f + 0.12f * fall)) < 0.035f && abs(ny - fall) < 0.11f) ||
+                    (row == rows - 1 && (column + seed) % 5 == 0)
+            }
+            PixelAnimationKind.DNA_HELIX -> {
+                val strandA = 0.5f + 0.31f * sin(nx * 18f + phaseNow)
+                val strandB = 0.5f - 0.31f * sin(nx * 18f + phaseNow)
+                abs(ny - strandA) < 0.12f || abs(ny - strandB) < 0.12f ||
+                    (column % 4 == 0 && ny in minOf(strandA, strandB)..maxOf(strandA, strandB))
+            }
+            PixelAnimationKind.SONAR -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                val angle = kotlin.math.atan2(dy, dx)
+                val sweep = phaseNow % (2f * Math.PI.toFloat())
+                radius < 0.46f && (abs(sin(angle - sweep)) < 0.16f || (column * 13 + row * 7) % 23 == 0 && abs(sin(angle - sweep)) < 0.55f)
+            }
+            PixelAnimationKind.ECG, PixelAnimationKind.HEARTBEAT -> {
+                val pulse = abs(sin(phaseNow * 1.25f))
+                val peak = if (nx in 0.43f..0.53f) 0.27f else if (nx in 0.53f..0.62f) 0.70f else 0.5f
+                if (mode == PixelAnimationKind.HEARTBEAT) {
+                    val dx = (nx - 0.5f) * 1.7f; val dy = (ny - 0.48f) * 1.7f
+                    val heart = (dx * dx + dy * dy - 1f).let { it * it * it - dx * dx * dy * dy * dy } <= 0f
+                    heart && (row + column) % 2 == 0 && pulse > 0.28f
+                } else abs(ny - peak) < 0.11f || (nx in 0.43f..0.62f && abs(ny - (0.5f - 0.3f * pulse)) < 0.12f)
+            }
+            PixelAnimationKind.SKYLINE -> {
+                val building = (column * 7 + 3) % 11
+                ny > 1f - (0.25f + building / 15f) && (row + column * 3) % 3 != 0
+            }
+            PixelAnimationKind.STARFIELD -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                val streak = (column * 11 + row * 17) % 29
+                radius > 0.1f && streak < 4 && ((phaseNow * (0.15f + radius) + streak) % 1f) < 0.22f
+            }
+            PixelAnimationKind.OCEAN_TIDE -> {
+                val waveY = 0.60f + 0.16f * sin(nx * 11f + phaseNow) + 0.08f * sin(nx * 19f - phaseNow * 0.7f)
+                ny > waveY && (row + column) % 3 != 0
+            }
+            PixelAnimationKind.SPECTROGRAM -> {
+                val band = (column * 13 + row * 7) % 17 / 17f
+                ny > 1f - (0.18f + amplitude * 0.72f * (0.5f + 0.5f * sin(phaseNow + band * 8f)))
+            }
+            PixelAnimationKind.TESLA_ARC -> {
+                val boltX = 0.12f + 0.76f * ny + 0.06f * sin(ny * 37f + phaseNow * 3f)
+                abs(nx - boltX) < 0.07f && (row * 7 + column) % 3 != 0
+            }
+            PixelAnimationKind.SOLAR_GRID -> {
+                val shimmer = (nx + ny * 0.4f - phaseNow * 0.08f) % 0.32f
+                shimmer < 0.07f || (column % 5 == 0 && row % 3 == 0)
+            }
+            PixelAnimationKind.VOLUME_STEPS -> {
+                val steps = ((nx * 15f).toInt() + 1) / 15f
+                ny > 1f - steps && nx < 0.15f + amplitude * 0.8f
+            }
+            PixelAnimationKind.MORSE -> {
+                val cell = (phaseNow * 2.4f + column / 3f) % 8f
+                (cell < 0.25f || cell in 0.7f..1.45f || cell in 2.0f..2.3f) && abs(ny - 0.5f) < 0.22f
+            }
+            PixelAnimationKind.THOUGHT_BUBBLE -> {
+                val bob = (phaseNow * 0.12f + column * 0.17f) % 1f
+                val dx = nx - (0.30f + (column % 5) * 0.09f)
+                val dy = ny - (1f - bob)
+                dx * dx + dy * dy < 0.014f
+            }
+            PixelAnimationKind.NAVIGATION -> {
+                val center = columns / 2
+                (column == center && row in rows / 3..rows - 2) ||
+                    (row in 1..rows / 2 && abs(column - center) <= row / 2)
+            }
+            PixelAnimationKind.WI_FI_PULSE -> {
+                val dx = nx - 0.5f; val dy = ny - 0.85f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                val ring = (phaseNow * 0.12f + 0.15f) % 0.65f
+                radius in (ring - 0.05f)..(ring + 0.05f) && dy < 0f || (dx * dx + dy * dy < 0.006f)
+            }
+            PixelAnimationKind.BATTERY_SHIELD -> {
+                val edge = nx < 0.13f || nx > 0.87f || ny < 0.16f || ny > 0.84f
+                edge && (column + row) % 2 == 0 || (progress > 0.8f && (row + column * 2) % 5 == 0)
+            }
+            PixelAnimationKind.PIXEL_SNAKE -> {
+                val path = ((phaseNow * 1.8f).toInt() + column + row * 2) % (columns + rows)
+                abs(column - path) <= 1 && (row == rows / 2 || row == rows / 2 + 1)
+            }
+            PixelAnimationKind.CHECKERBOARD -> (row + column + (phaseNow * 2f).toInt()) % 2 == 0 && progress > 0.35f
         }
         val lit = spriteRows?.let { rowsData ->
             val sy = (row * rowsData.size / rows).coerceIn(0, rowsData.lastIndex)

@@ -318,6 +318,109 @@ private fun DrawScope.drawPixelGrid(
                 val center = 0.18f + (seed % 7) * 0.1f + 0.08f * sin(phaseNow + seed)
                 abs(nx - center) < rise * 0.12f && abs(ny - (1f - rise)) < 0.12f
             }
+            PixelAnimationKind.PIXEL_HEART -> {
+                val dx = (nx - 0.5f) * 2f; val dy = (ny - 0.48f) * 2f
+                val heartExpr = (dx * dx + dy * dy - 1f)
+                heartExpr * heartExpr * heartExpr - dx * dx * dy * dy * dy <= 0f &&
+                    abs(sin(phaseNow * 1.6f)) > 0.22f
+            }
+            PixelAnimationKind.PACMAN -> {
+                val travel = (phaseNow * 0.14f) % 1f
+                val dx = nx - travel; val dy = ny - 0.5f
+                val mouth = abs(kotlin.math.atan2(dy, dx)) < (0.55f + 0.35f * abs(sin(phaseNow * 3f)))
+                dx * dx + dy * dy < 0.11f && mouth || (abs(ny - 0.5f) < 0.08f && nx > travel + 0.15f && (column % 5 == 0))
+            }
+            PixelAnimationKind.ENVELOPE -> {
+                val fold = (phaseNow * 0.18f) % 1f
+                abs(nx - 0.5f) < 0.43f && abs(ny - 0.5f) < 0.35f &&
+                    (abs(ny - (0.5f + abs(nx - 0.5f) * (0.25f + fold * 0.5f))) < 0.1f || row == rows / 2)
+            }
+            PixelAnimationKind.BAT_SWING -> {
+                val swing = sin(phaseNow * 2f)
+                abs(nx - (0.45f + (ny - 0.5f) * swing * 0.7f)) < 0.06f && ny > 0.25f ||
+                    (ny < 0.42f && abs(nx - 0.7f) < 0.1f && abs(sin(phaseNow * 3f)) > 0.65f)
+            }
+            PixelAnimationKind.RAINBOW_ECG -> {
+                val pulse = (nx * 3f + phaseNow * 0.15f) % 1f
+                val trace = if (pulse < 0.38f) 0.5f else if (pulse < 0.48f) 0.18f else if (pulse < 0.57f) 0.82f else 0.5f
+                abs(ny - trace) < 0.13f
+            }
+            PixelAnimationKind.SUBWOOFER -> {
+                val dx = nx - 0.5f; val dy = ny - 0.5f
+                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                abs(radius - (0.18f + 0.08f * abs(sin(phaseNow * 2f)))) < 0.09f || radius < 0.08f
+            }
+            PixelAnimationKind.GUITAR_PLUCK -> {
+                abs(ny - (0.5f + 0.18f * sin(nx * 23f + phaseNow * 4f) * (1f - nx * 0.55f))) < 0.08f
+            }
+            PixelAnimationKind.CITY_RAIN -> {
+                val drop = ((column * 17 + 11) % 23) / 23f
+                val y = (phaseNow * 0.2f + drop) % 1f
+                abs(ny - y) < 0.12f && (column % 3 == 0 || row == rows - 1)
+            }
+            PixelAnimationKind.NEON_SIGN -> {
+                val lit = abs(sin(phaseNow * 6f)) > 0.3f || phaseNow % 4f > 1.1f
+                lit && (row == 1 || row == rows - 2 || column == 2 || column == columns - 3)
+            }
+            PixelAnimationKind.SOLAR_WAVE -> {
+                val wave = (nx + phaseNow * 0.09f) % 1f
+                abs(nx - wave) < 0.12f && ny > 0.15f && ny < 0.85f && (row + column) % 3 != 0
+            }
+            PixelAnimationKind.FUEL_RODS -> {
+                val rod = column % 4 == 1
+                rod && ny > 1f - progress && row % 2 == 0
+            }
+            PixelAnimationKind.POWER_GEMS -> {
+                val cx = 0.15f + ((phaseNow * 0.12f).toInt() % 6) * 0.14f
+                abs(nx - cx) < 0.08f && abs(ny - (0.5f + 0.15f * sin(phaseNow * 2f + cx * 10f))) < 0.14f
+            }
+            PixelAnimationKind.VOLTMETER -> {
+                val needleX = 0.12f + progress * 0.76f
+                abs(nx - needleX) < 0.04f && ny > 0.35f && ny < 0.75f || ny > 0.75f && (column % 3 == 0)
+            }
+            PixelAnimationKind.HYDRO_OVERFLOW -> {
+                val surface = 0.68f - progress * 0.45f + 0.035f * sin(nx * 15f + phaseNow)
+                ny > surface && (column + row) % 4 != 0 || (nx > 0.78f && ny > 0.22f && ny < 0.78f && column % 2 == 0)
+            }
+            PixelAnimationKind.EMBER_WINGS -> {
+                val wing = abs(ny - (0.72f - abs(nx - 0.5f) * 1.3f)) < 0.12f
+                wing && (column + row) % 2 == 0 && abs(sin(phaseNow)) > 0.15f
+            }
+            PixelAnimationKind.SHIELD_HEX -> {
+                val hx = (column % 4) / 4f; val hy = (row % 3) / 3f
+                (abs(hx - 0.5f) < 0.17f || abs(hy - 0.5f) < 0.18f) && (column + row) % 2 == 0
+            }
+            PixelAnimationKind.TYPEWRITER -> {
+                val cursor = ((phaseNow * 2.2f).toInt() % columns)
+                column <= cursor && ((column * 7 + row * 13) % 5 == 0 || row == rows / 2) || column == cursor
+            }
+            PixelAnimationKind.PAPER_PLANE -> {
+                val px = (phaseNow * 0.13f) % 1f
+                abs(nx - px) < 0.1f && abs(ny - (0.35f + px * 0.3f)) < 0.12f ||
+                    (nx < px && abs(ny - (0.35f + px * 0.3f)) < 0.04f && column % 3 == 0)
+            }
+            PixelAnimationKind.NEURAL_SYNAPSE -> {
+                val active = (column * 19 + row * 23) % 37
+                active < 4 && abs(sin(phaseNow * 2f + active)) > 0.4f ||
+                    (column % 5 == 0 && abs(ny - (0.5f + 0.2f * sin(nx * 13f + phaseNow))) < 0.08f)
+            }
+            PixelAnimationKind.SONIC_BOOM -> {
+                val radius = abs(nx - 0.5f) * 2f
+                abs(ny - 0.5f) < radius * 0.55f && radius < (phaseNow * 0.12f) % 1f
+            }
+            PixelAnimationKind.SPEECH_BRICKS -> {
+                val build = (phaseNow * 0.12f) % 1f
+                ny > 1f - build && (column + row) % 3 != 0
+            }
+            PixelAnimationKind.ENCRYPTION_LOCK -> {
+                val body = nx in 0.3f..0.7f && ny in 0.48f..0.82f
+                val arch = abs(nx - 0.5f) < 0.22f && ny in 0.22f..0.52f && (row == rows / 3 || column % 2 == 0)
+                body && (row == rows / 2 || column == columns * 3 / 10 || column == columns * 7 / 10) || arch
+            }
+            PixelAnimationKind.TRAIN_MILESTONE -> {
+                val trainX = (phaseNow * 0.1f) % 1f
+                abs(nx - trainX) < 0.14f && ny > 0.4f && ny < 0.8f || (row == rows - 2 && column % 6 == 0)
+            }
         }
         val lit = spriteRows?.let { rowsData ->
             val sy = (row * rowsData.size / rows).coerceIn(0, rowsData.lastIndex)

@@ -65,7 +65,30 @@ enum class PixelAnimationKind(val label: String) {
     ORIGAMI("Pixel origami fold"),
     BLINDS("Pixel blinds reveal"),
     RGB_GLITCH("Chromatic RGB glitch"),
-    SMOKE_PUFF("Pixel smoke vanish")
+    SMOKE_PUFF("Pixel smoke vanish"),
+    PIXEL_HEART("Pixel heart pulse"),
+    PACMAN("Pixel chomper"),
+    ENVELOPE("Pixel envelope unfold"),
+    BAT_SWING("Pixel bat swing"),
+    RAINBOW_ECG("Scrolling ECG blip"),
+    SUBWOOFER("Pixel subwoofer thump"),
+    GUITAR_PLUCK("Pixel guitar string"),
+    CITY_RAIN("Pixel rain city"),
+    NEON_SIGN("Neon sign flicker"),
+    SOLAR_WAVE("Solar shimmer wave"),
+    FUEL_RODS("Nuclear fuel rods"),
+    POWER_GEMS("Arcade power gems"),
+    VOLTMETER("Retro voltmeter"),
+    HYDRO_OVERFLOW("Hydroelectric overflow"),
+    EMBER_WINGS("Phoenix ember wings"),
+    SHIELD_HEX("Pixel hex shield"),
+    TYPEWRITER("Pixel typewriter"),
+    PAPER_PLANE("Pixel paper plane"),
+    NEURAL_SYNAPSE("Neural firing synapses"),
+    SONIC_BOOM("Pixel sonic boom"),
+    SPEECH_BRICKS("Speech-to-text bricks"),
+    ENCRYPTION_LOCK("Encryption tumbler"),
+    TRAIN_MILESTONE("Pixel train milestone")
 }
 
 data class PixelThemeConfig(

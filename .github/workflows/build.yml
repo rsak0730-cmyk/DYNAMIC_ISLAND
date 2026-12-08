@@ -26,7 +26,7 @@ jobs:
       - name: Build Debug APK
         run: |
           set +e
-          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace > build-output.log 2>&1
+          gradle clean testDebugUnitTest assembleDebug --no-daemon --stacktrace > build-output.log 2>&1
           result=$?
           if [ "$result" -ne 0 ]; then
             grep -E '(^e: |error:|FAILURE:|What went wrong:|Caused by:|Unresolved reference|Overload resolution ambiguity)' build-output.log | tail -n 40 | while IFS= read -r line; do

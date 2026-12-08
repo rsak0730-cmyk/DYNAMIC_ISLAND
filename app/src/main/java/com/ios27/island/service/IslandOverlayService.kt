@@ -64,9 +64,7 @@ class IslandOverlayService : AccessibilityService() {
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            publishAudioFallback(configs.any {
-                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-            })
+            publishAudioFallback(configs.isNotEmpty())
         }
     }
 
@@ -278,9 +276,7 @@ class IslandOverlayService : AccessibilityService() {
                     lastForegroundPackage = null
                 }
                 if (!cfg.enableMediaModule) IslandStateBus.removeActivity("media_fallback")
-                else if (audioManager != null) publishAudioFallback(audioManager?.activePlaybackConfigurations?.any {
-                    it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-                } == true)
+                else if (audioManager != null) publishAudioFallback(audioManager?.activePlaybackConfigurations?.isNotEmpty() == true)
             }
         }
         serviceScope.launch {
@@ -431,9 +427,7 @@ class IslandOverlayService : AccessibilityService() {
             val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             audioManager = manager
             manager.registerAudioPlaybackCallback(audioPlaybackCallback, Handler(Looper.getMainLooper()))
-            publishAudioFallback(manager.activePlaybackConfigurations.any {
-                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-            })
+            publishAudioFallback(manager.activePlaybackConfigurations.isNotEmpty())
         }
     }
 
@@ -446,9 +440,7 @@ class IslandOverlayService : AccessibilityService() {
             // Ignore short system/UI sounds; retain only playback that remains active.
             delay(700L)
             val stillPlaying = runCatching {
-                audioManager?.activePlaybackConfigurations?.any {
-                    it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-                } == true
+                audioManager?.activePlaybackConfigurations?.isNotEmpty() == true
             }.getOrDefault(false)
             if (!stillPlaying || !IslandConfigStore.config.value.enableMediaModule) return@launch
             val hasMetadataPlayback = IslandStateBus.state.value.activities

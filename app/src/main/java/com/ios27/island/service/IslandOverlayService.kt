@@ -61,6 +61,8 @@ class IslandOverlayService : AccessibilityService() {
     private var lastChargingState: Boolean? = null
     private var lastForegroundPackage: String? = null
     private var audioManager: AudioManager? = null
+    private lateinit var telemetryMonitor: DeviceTelemetryMonitor
+    private var telemetryJob: kotlinx.coroutines.Job? = null
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
@@ -184,6 +186,11 @@ class IslandOverlayService : AccessibilityService() {
         lifecycleOwner.onResume()
 
         wireActionCallbacks()
+        telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
+        telemetryMonitor.start()
+        telemetryJob = serviceScope.launch {
+            telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
+        }
         loadQuickLauncherApps()
         registerSystemReceivers()
         startPlaybackObserver()
@@ -217,6 +224,7 @@ class IslandOverlayService : AccessibilityService() {
         layoutParams = params
 
         val view = ComposeView(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             clipChildren = false
             clipToPadding = false
             setViewTreeLifecycleOwner(lifecycleOwner)
@@ -484,6 +492,7 @@ class IslandOverlayService : AccessibilityService() {
             val pkg = event.packageName?.toString().orEmpty()
             if (pkg.isNotBlank() && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
                 lastForegroundPackage = pkg
+                if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
                 serviceScope.launch(Dispatchers.IO) {
                     val app = runCatching {
                         val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
@@ -520,6 +529,9 @@ class IslandOverlayService : AccessibilityService() {
         runCatching { unregisterReceiver(systemEventReceiver) }
         runCatching { audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback) }
         audioManager = null
+        telemetryJob?.cancel()
+        telemetryJob = null
+        if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()
         overlayView?.let { runCatching { windowManager.removeView(it) } }
         lifecycleOwner.onDestroy()
         serviceScope.cancel()

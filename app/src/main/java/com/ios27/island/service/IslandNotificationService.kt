@@ -235,7 +235,12 @@ class IslandNotificationService : NotificationListenerService() {
         val isCall = notif.category == Notification.CATEGORY_CALL
         if (isOngoing && !isCall) return
 
-        val actions = notif.actions?.take(2).orEmpty()
+        val actions = notif.actions.orEmpty()
+        val parsedCall = if (isCall) CallNotificationParser.parse(
+            notif, getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        ) else null
+        val displayTitle = parsedCall?.caller ?: title
+        val displayMessage = parsedCall?.status ?: text
         val isNewBanner = IslandStateBus.state.value.activities.none { it.id == statusBarNotif.key }
         val appLabel = getAppLabel(statusBarNotif.packageName)
         val appIcon = getAppIconBitmap(statusBarNotif.packageName)
@@ -245,13 +250,15 @@ class IslandNotificationService : NotificationListenerService() {
                 id = statusBarNotif.key,
                 packageName = statusBarNotif.packageName,
                 appName = appLabel,
-                title = title.ifEmpty { appLabel },
-                message = text,
+                title = displayTitle.ifEmpty { appLabel },
+                message = displayMessage,
                 icon = appIcon,
                 contentIntent = notif.contentIntent,
                 isCall = isCall,
-                actionLabels = actions.mapNotNull { it.title?.toString() },
-                actionIntents = actions.mapNotNull { it.actionIntent },
+                callOngoing = parsedCall?.ongoing == true,
+                callStartedAtElapsed = parsedCall?.startedAtElapsed ?: 0L,
+                actionLabels = actions.filter { it.actionIntent != null }.map { it.title?.toString().orEmpty() },
+                actionIntents = actions.filter { it.actionIntent != null }.map { it.actionIntent },
                 expiresAt = System.currentTimeMillis() + if (isCall) 30_000L else if (cfg.autoCollapseSeconds > 0f) (cfg.autoCollapseSeconds * 1000).toLong() else 5_000L
             )
         )

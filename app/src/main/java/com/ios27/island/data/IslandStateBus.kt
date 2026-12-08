@@ -45,6 +45,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val icon: Bitmap? = null,
         val contentIntent: PendingIntent? = null,
         val isCall: Boolean = false,
+        val callOngoing: Boolean = false,
+        val callStartedAtElapsed: Long = 0L,
         val actionLabels: List<String> = emptyList(),
         val actionIntents: List<PendingIntent> = emptyList(),
         val expiresAt: Long = System.currentTimeMillis() + 5000L
@@ -100,6 +102,31 @@ data class QuickAppShortcut(
     val icon: Bitmap?
 )
 
+enum class ChargingPhase { IDLE, PLUGGING, CHARGING, HEALTH_CAP, FULL, UNPLUGGING }
+
+data class DeviceTelemetry(
+    val recentApps: List<QuickAppShortcut> = emptyList(),
+    val foregroundApp: QuickAppShortcut? = null,
+    val appDominantColor: Long = 0xFF38BDF8,
+    val pitchDegrees: Float = 0f,
+    val rollDegrees: Float = 0f,
+    val tiltX: Float = 0f,
+    val cameraActive: Boolean = false,
+    val microphoneActive: Boolean = false,
+    val musicActive: Boolean = false,
+    val isCharging: Boolean = false,
+    val batteryPercent: Int = 0,
+    val chargeWatts: Float = 0f,
+    val batteryTemperatureC: Float = 0f,
+    val chargingPhase: ChargingPhase = ChargingPhase.IDLE,
+    val chargeEventId: Long = 0L,
+    val chargeStartedAtElapsed: Long = 0L,
+    val chargeStartPercent: Int = 0,
+    val chargeSummary: String? = null,
+    val rimColorHex: Long = 0xFF38BDF8,
+    val thermalStatus: Int = 0
+)
+
 data class IslandUiState(
     val mode: IslandMode = IslandMode.IDLE,
     val activities: List<LiveActivityItem> = emptyList(),
@@ -110,7 +137,8 @@ data class IslandUiState(
     val foregroundApp: QuickAppShortcut? = null,
     val isReceivingDrop: Boolean = false,
     val activityRevision: Long = 0L,
-    val expandedAtMillis: Long = 0L
+    val expandedAtMillis: Long = 0L,
+    val deviceTelemetry: DeviceTelemetry = DeviceTelemetry()
 ) {
     val primaryActivity: LiveActivityItem?
         get() = activities.getOrNull(activeIndex.coerceIn(0, (activities.size - 1).coerceAtLeast(0)))
@@ -241,6 +269,15 @@ object IslandStateBus {
 
     fun setForegroundApp(app: QuickAppShortcut?) {
         _state.update { it.copy(foregroundApp = app) }
+    }
+
+    fun setDeviceTelemetry(telemetry: DeviceTelemetry) {
+        _state.update {
+            it.copy(
+                deviceTelemetry = telemetry,
+                foregroundApp = telemetry.foregroundApp ?: it.foregroundApp
+            )
+        }
     }
 
     fun setReceivingDrop(receiving: Boolean) {

@@ -179,6 +179,7 @@ class IslandNotificationService : NotificationListenerService() {
         if (isOngoing && !isCall) return
 
         val actions = notif.actions?.take(2).orEmpty()
+        val isNewBanner = IslandStateBus.state.value.activities.none { it.id == statusBarNotif.key }
         val appLabel = getAppLabel(statusBarNotif.packageName)
         val appIcon = getAppIconBitmap(statusBarNotif.packageName)
 
@@ -194,10 +195,10 @@ class IslandNotificationService : NotificationListenerService() {
                 isCall = isCall,
                 actionLabels = actions.mapNotNull { it.title?.toString() },
                 actionIntents = actions.mapNotNull { it.actionIntent },
-                expiresAt = System.currentTimeMillis() + if (isCall) 30_000L else 5_000L
+                expiresAt = System.currentTimeMillis() + if (isCall) 30_000L else if (cfg.autoCollapseSeconds > 0f) (cfg.autoCollapseSeconds * 1000).toLong() else 5_000L
             )
         )
-        if (cfg.soundEffectsEnabled && cfg.soundOnNotifications) {
+        if (isNewBanner && cfg.soundEffectsEnabled && cfg.soundOnNotifications) {
             runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
         }
     }

@@ -111,12 +111,13 @@ object IslandStateBus {
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
         _state.update { current ->
             val filtered = current.activities.filterNot { it.id == item.id }
-            val sorted = (filtered + item).sortedByDescending { activity ->
-                when {
-                    activity is LiveActivityItem.Media && activity.isPlaying -> 85
-                    else -> activity.priority
+            val sorted = (filtered + item).sortedWith(
+                compareByDescending<LiveActivityItem> { activity ->
+                    if (activity is LiveActivityItem.Media && activity.isPlaying) 85 else activity.priority
+                }.thenByDescending { activity ->
+                    if (activity is LiveActivityItem.NotificationBanner) activity.timestamp else 0L
                 }
-            }
+            )
             val nextMode = when {
                 current.mode == IslandMode.EXPANDED || current.mode == IslandMode.QUICK_LAUNCHER -> current.mode
                 autoShowCompact -> IslandMode.COMPACT

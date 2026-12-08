@@ -268,7 +268,7 @@ fun IslandCustomizerDashboard() {
                 LabeledSlider("Dual-Bubble Split Gap", cfg.splitBubbleGap, 2f..20f, "${cfg.splitBubbleGap.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(splitBubbleGap = v) }
                 }
-                LabeledSlider("Auto-collapse expanded island", cfg.autoCollapseSeconds, 0f..30f, if (cfg.autoCollapseSeconds == 0f) "Off" else "${cfg.autoCollapseSeconds.roundToInt()} sec", accent) { v ->
+                LabeledSlider("Auto-normalize / Activity Timeout", cfg.autoCollapseSeconds, 0f..30f, if (cfg.autoCollapseSeconds == 0f) "Off" else "${cfg.autoCollapseSeconds.roundToInt()} sec", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(autoCollapseSeconds = v) }
                 }
             }

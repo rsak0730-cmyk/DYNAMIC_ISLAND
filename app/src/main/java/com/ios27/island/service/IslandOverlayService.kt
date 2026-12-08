@@ -92,7 +92,7 @@ class IslandOverlayService : AccessibilityService() {
                                 detail = "$pct%",
                                 percent = pct,
                                 accentHex = 0xFF34D399,
-                                expiresAt = System.currentTimeMillis() + 3800L
+                                expiresAt = temporaryExpiry(cfg, 3800L)
                             )
                         )
                     } else if (lastChargingState == true && !isCharging) {
@@ -105,7 +105,7 @@ class IslandOverlayService : AccessibilityService() {
                                 detail = "$pct% battery",
                                 percent = pct,
                                 accentHex = 0xFF60A5FA,
-                                expiresAt = System.currentTimeMillis() + 2600L
+                                expiresAt = temporaryExpiry(cfg, 2600L)
                             )
                         )
                     } else if (!isCharging && pct in 1..15 && lastChargingState == null) {
@@ -117,7 +117,7 @@ class IslandOverlayService : AccessibilityService() {
                                 detail = "$pct% remaining",
                                 percent = pct,
                                 accentHex = 0xFFFB7185,
-                                expiresAt = System.currentTimeMillis() + 4000L
+                                expiresAt = temporaryExpiry(cfg, 4000L)
                             )
                         )
                     }
@@ -138,7 +138,7 @@ class IslandOverlayService : AccessibilityService() {
                             title = deviceName,
                             detail = "Connected",
                             accentHex = 0xFF60A5FA,
-                            expiresAt = System.currentTimeMillis() + 3600L
+                            expiresAt = temporaryExpiry(cfg, 3600L)
                         )
                     )
                 }
@@ -158,7 +158,7 @@ class IslandOverlayService : AccessibilityService() {
                             title = title,
                             detail = "Sound Profile",
                             accentHex = color,
-                            expiresAt = System.currentTimeMillis() + 2600L
+                            expiresAt = temporaryExpiry(cfg, 2600L)
                         )
                     )
                 }
@@ -366,7 +366,7 @@ class IslandOverlayService : AccessibilityService() {
                     title = if (torchEnabled) "Flashlight On" else "Flashlight Off",
                     detail = "Action Notch",
                     accentHex = if (torchEnabled) 0xFFFBBF24 else 0xFF94A3B8,
-                    expiresAt = System.currentTimeMillis() + 2400L
+                    expiresAt = temporaryExpiry(IslandConfigStore.config.value, 2400L)
                 )
             )
         }
@@ -397,6 +397,11 @@ class IslandOverlayService : AccessibilityService() {
         }
     }
 
+    private fun temporaryExpiry(cfg: IslandConfig, fallbackMs: Long): Long {
+        val duration = if (cfg.autoCollapseSeconds > 0f) (cfg.autoCollapseSeconds * 1000).toLong() else fallbackMs
+        return System.currentTimeMillis() + duration
+    }
+
     private fun playIslandSound() {
         runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
     }
@@ -418,7 +423,7 @@ class IslandOverlayService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank() && pkg != packageName && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
+            if (pkg.isNotBlank() && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
                 lastForegroundPackage = pkg
                 serviceScope.launch(Dispatchers.IO) {
                     val app = runCatching {

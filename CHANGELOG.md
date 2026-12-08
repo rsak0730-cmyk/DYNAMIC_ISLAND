@@ -2,7 +2,7 @@
 
 ## Implemented
 - Added adaptive launcher icon resources and legacy raster launcher icons for mdpi through xxxhdpi densities, using the existing midnight/navy and cyan island branding.
-- Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. Expanded state timers restart when live activity state changes. Existing temporary notification/system-alert expiry continues to restore the underlying live activity.
+- Added a persisted auto-collapse timer setting (0–30 seconds) with a default of six seconds. Expanded state timers restart when live activity state changes. The same configured duration now applies to standard notifications and temporary system alerts; setting Off leaves their short safe defaults.
 - Fixed media/notification ordering so actively playing media remains the main activity and a notification is exposed as a temporary secondary pill. Notification banners expire without removing the media session.
 - Changed AnimatedContent size clipping and applied the capsule's rounded clip at the content boundary to avoid rectangular crossfade/size-transform artifacts over the glass background.
 - Added a lightweight foreground-app icon indicator, including launcher/home identification, driven by accessibility window-state events and with a persisted setting to turn it off.

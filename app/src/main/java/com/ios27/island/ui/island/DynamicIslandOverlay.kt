@@ -70,11 +70,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +115,8 @@ import com.ios27.island.pixel.PixelAnimationKind
 import com.ios27.island.pixel.PixelDisplayMode
 import com.ios27.island.pixel.PixelGridCanvas
 import com.ios27.island.pixel.PixelThemeRepository
+import com.ios27.island.stash.IslandStashRepository
+import com.ios27.island.ui.island.OriginDragDropIslandContent
 import kotlin.math.abs
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -126,6 +130,10 @@ fun DynamicIslandOverlay() {
     val context = LocalContext.current.applicationContext
     val pixelRepository = remember(context) { PixelThemeRepository(context) }
     val pixelConfig by pixelRepository.config.collectAsState(initial = com.ios27.island.pixel.PixelThemeConfig())
+    val stashRepository = remember(context) { IslandStashRepository.get(context) }
+    val stashItems by stashRepository.items.collectAsState()
+    var stashExpanded by remember { mutableStateOf(false) }
+    val compositionScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
     if (!cfg.enabled || ui.isHiddenBySmartRule) return
@@ -145,14 +153,14 @@ fun DynamicIslandOverlay() {
         else -> PixelAnimationKind.WAVEFORM
     } else pixelConfig.animation
 
-    val targetWidth = if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
+    val targetWidth = if (stashExpanded && ui.mode == IslandMode.IDLE) cfg.expandedWidth.dp else if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
         IslandMode.IDLE -> maxOf(cfg.idleWidth, 170f).dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
         IslandMode.QUICK_LAUNCHER -> cfg.expandedWidth.dp
     }
 
-    val targetHeight = when (ui.mode) {
+    val targetHeight = if (stashExpanded && ui.mode == IslandMode.IDLE) 142.dp else when (ui.mode) {
         IslandMode.IDLE -> maxOf(cfg.idleHeight, 52f).dp
         IslandMode.COMPACT -> (cfg.idleHeight + 6f).dp
         IslandMode.EXPANDED -> when (primary) {
@@ -169,7 +177,7 @@ fun DynamicIslandOverlay() {
         IslandMode.QUICK_LAUNCHER -> 178.dp
     }
 
-    val targetCorner = when (ui.mode) {
+    val targetCorner = if (stashExpanded) 28.dp else when (ui.mode) {
         IslandMode.IDLE, IslandMode.COMPACT -> 50.dp
         IslandMode.EXPANDED, IslandMode.QUICK_LAUNCHER -> 28.dp
     }
@@ -260,9 +268,12 @@ fun DynamicIslandOverlay() {
                                     }
                                     dragY < -36f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        IslandStateBus.setMode(
-                                            if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT
-                                        )
+                                        if (stashItems.isNotEmpty()) {
+                                            stashExpanded = false
+                                            compositionScope.launch { stashRepository.clearAll() }
+                                        } else {
+                                            IslandStateBus.setMode(if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
+                                        }
                                     }
                                     abs(dragX) > 48f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -336,7 +347,7 @@ fun DynamicIslandOverlay() {
                 }
 
                 AnimatedContent(
-                    targetState = Triple(ui.mode, primary?.id, ui.activities.size),
+                    targetState = Triple(ui.mode, primary?.id, ui.activities.size + if (stashExpanded) 1 else 0),
                     transitionSpec = {
                         (fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)))
                             .togetherWith(fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)))
@@ -346,7 +357,16 @@ fun DynamicIslandOverlay() {
                     label = "islandBody"
                 ) { (mode, _, _) ->
                     when (mode) {
-                        IslandMode.IDLE -> IdlePillContent(
+                        IslandMode.IDLE -> if (stashItems.isNotEmpty()) {
+                            OriginDragDropIslandContent(
+                                items = stashItems,
+                                expanded = stashExpanded,
+                                onExpandToggle = { stashExpanded = !stashExpanded },
+                                onStartDrag = { IslandStateBus.onStartStashDrag?.invoke(it) },
+                                onClearAll = { stashExpanded = false; IslandStateBus.setReceivingDrop(false); compositionScope.launch { stashRepository.clearAll() } },
+                                accent = accentColor
+                            )
+                        } else IdlePillContent(
                             isTorchOn = ui.isTorchOn,
                             foregroundApp = ui.foregroundApp.takeIf { cfg.enableForegroundAppIndicator },
                             telemetry = ui.deviceTelemetry,
@@ -381,7 +401,7 @@ fun DynamicIslandOverlay() {
                     exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.9f)
                 ) {
                     Text(
-                        text = "Release to share",
+                        text = "Release to stash · ${ui.dropPreviewLabel ?: "item"}",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,

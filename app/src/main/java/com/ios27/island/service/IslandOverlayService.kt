@@ -12,6 +12,8 @@ import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
 import com.ios27.island.hardware.SystemTorchMonitor
+import com.ios27.island.stash.IslandDragController
+import com.ios27.island.stash.IslandStashRepository
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
@@ -54,6 +56,7 @@ class IslandOverlayService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
     private var overlayView: ComposeView? = null
+    private var dragController: IslandDragController? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val lifecycleOwner = OverlayLifecycleOwner()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -240,65 +243,10 @@ class IslandOverlayService : AccessibilityService() {
             }
         }
 
-        view.setOnDragListener { _, event ->
-            when (event.action) {
-                android.view.DragEvent.ACTION_DRAG_STARTED -> event.clipDescription != null
-                android.view.DragEvent.ACTION_DRAG_LOCATION -> {
-                    IslandStateBus.setReceivingDrop(true)
-                    true
-                }
-                android.view.DragEvent.ACTION_DRAG_ENTERED -> {
-                    IslandStateBus.setReceivingDrop(true)
-                    true
-                }
-                android.view.DragEvent.ACTION_DRAG_EXITED, android.view.DragEvent.ACTION_DRAG_ENDED -> {
-                    IslandStateBus.setReceivingDrop(false)
-                    true
-                }
-                android.view.DragEvent.ACTION_DROP -> {
-                    IslandStateBus.setReceivingDrop(false)
-                    val clip = event.clipData ?: return@setOnDragListener false
-                    val uris = ArrayList<android.net.Uri>()
-                    val textParts = ArrayList<String>()
-                    for (index in 0 until clip.itemCount) {
-                        val item = clip.getItemAt(index)
-                        val uri = item.uri ?: item.intent?.data
-                        if (uri != null) uris.add(uri)
-                        else item.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }?.let(textParts::add)
-                    }
-                    if (uris.isEmpty() && textParts.isEmpty()) return@setOnDragListener false
-
-                    val share = when {
-                        uris.size > 1 -> Intent(Intent.ACTION_SEND_MULTIPLE)
-                        else -> Intent(Intent.ACTION_SEND)
-                    }
-                    val resolvedMime = uris.firstOrNull()?.let { uri -> runCatching { contentResolver.getType(uri) }.getOrNull() }
-                    val describedMime = event.clipDescription?.getMimeType(0)
-                        ?.takeIf { it.contains('/') && it != "text/uri-list" }
-                    share.type = when {
-                        uris.isEmpty() -> "text/plain"
-                        resolvedMime != null -> resolvedMime
-                        describedMime != null -> describedMime
-                        else -> "*/*"
-                    }
-                    when {
-                        uris.size > 1 -> share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                        uris.size == 1 -> share.putExtra(Intent.EXTRA_STREAM, uris.first())
-                    }
-                    if (textParts.isNotEmpty()) share.putExtra(Intent.EXTRA_TEXT, textParts.joinToString("\n"))
-                    share.clipData = clip
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val chooser = Intent.createChooser(share, "Share dropped content").apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                        clipData = clip
-                    }
-                    runCatching { startActivity(chooser) }
-                        .onSuccess { if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnSharing) playIslandSound() }
-                        .isSuccess
-                }
-                else -> true
-            }
-        }
+        val controller = IslandDragController(IslandStashRepository.get(applicationContext), serviceScope)
+        controller.attach(view)
+        dragController = controller
+        IslandStateBus.onStartStashDrag = { id -> controller.startDragOut(id) }
         overlayView = view
         runCatching { windowManager.addView(view, params) }
     }
@@ -565,6 +513,8 @@ class IslandOverlayService : AccessibilityService() {
         lifecycleOwner.onDestroy()
         serviceScope.cancel()
         IslandStateBus.onIslandModeChanged = null
+        IslandStateBus.onStartStashDrag = null
+        dragController = null
         super.onDestroy()
     }
 }

@@ -136,6 +136,7 @@ data class IslandUiState(
     val quickApps: List<QuickAppShortcut> = emptyList(),
     val foregroundApp: QuickAppShortcut? = null,
     val isReceivingDrop: Boolean = false,
+    val dropPreviewLabel: String? = null,
     val activityRevision: Long = 0L,
     val expandedAtMillis: Long = 0L,
     val deviceTelemetry: DeviceTelemetry = DeviceTelemetry()
@@ -160,6 +161,7 @@ object IslandStateBus {
     var onMediaSeek: ((Long) -> Unit)? = null
     var onExecuteGesture: ((IslandGestureAction) -> Unit)? = null
     var onLaunchPackage: ((String) -> Unit)? = null
+    var onStartStashDrag: ((String) -> Unit)? = null
     var onIslandModeChanged: ((IslandMode, IslandMode) -> Unit)? = null
 
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
@@ -281,7 +283,11 @@ object IslandStateBus {
     }
 
     fun setReceivingDrop(receiving: Boolean) {
-        _state.update { it.copy(isReceivingDrop = receiving) }
+        _state.update { it.copy(isReceivingDrop = receiving, dropPreviewLabel = if (receiving) it.dropPreviewLabel else null) }
+    }
+
+    fun setDropPreview(label: String?) {
+        _state.update { it.copy(dropPreviewLabel = label) }
     }
 
     // Live Preview / Test Simulators for the Customization Panel

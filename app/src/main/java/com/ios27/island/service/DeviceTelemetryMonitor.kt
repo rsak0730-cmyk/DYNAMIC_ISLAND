@@ -25,6 +25,7 @@ import com.ios27.island.data.ChargingPhase
 import com.ios27.island.data.DeviceTelemetry
 import com.ios27.island.data.ForegroundAppInfo
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,7 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val _state = MutableStateFlow(DeviceTelemetry())
     val state: StateFlow<DeviceTelemetry> = _state.asStateFlow()
+    private val foregroundRequestVersion = AtomicLong(0)
 
     private var receiverRegistered = false
     private var sensorsRegistered = false
@@ -135,6 +137,7 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
 
     fun updateForegroundPackage(packageName: String) {
         if (packageName.isBlank()) return
+        val requestVersion = foregroundRequestVersion.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             val shortcut = runCatching { loadShortcut(packageName) }.getOrNull() ?: return@launch
             val color = shortcut.icon?.let { bitmap ->
@@ -143,10 +146,12 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
                     (palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb)?.toLong()
                 }.getOrNull()
             } ?: 0xFF38BDF8
-            _state.value = _state.value.copy(
-                foregroundApp = shortcut,
-                appDominantColor = color or 0xFF000000
-            )
+            if (foregroundRequestVersion.get() == requestVersion) {
+                _state.value = _state.value.copy(
+                    foregroundApp = shortcut,
+                    appDominantColor = color or 0xFF000000
+                )
+            }
         }
     }
 

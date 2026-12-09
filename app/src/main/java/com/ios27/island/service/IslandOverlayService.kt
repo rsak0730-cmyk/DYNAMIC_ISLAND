@@ -67,7 +67,8 @@ class IslandOverlayService : AccessibilityService() {
     private var torchMonitor: SystemTorchMonitor? = null
     private var torchStateJob: kotlinx.coroutines.Job? = null
     private var lastChargingState: Boolean? = null
-    private var lastForegroundPackage: String? = null
+    @Volatile private var lastForegroundPackage: String? = null
+    private var foregroundIconJob: kotlinx.coroutines.Job? = null
     private var audioManager: AudioManager? = null
     private lateinit var telemetryMonitor: DeviceTelemetryMonitor
     private var telemetryJob: kotlinx.coroutines.Job? = null
@@ -467,18 +468,29 @@ class IslandOverlayService : AccessibilityService() {
             if (pkg.isNotBlank() && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
                 lastForegroundPackage = pkg
                 if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
-                serviceScope.launch(Dispatchers.IO) {
+                foregroundIconJob?.cancel()
+                foregroundIconJob = serviceScope.launch(Dispatchers.IO) {
                     val app = runCatching {
                         val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
                             ?.activityInfo?.packageName
-                        val label = if (pkg == home) "Home" else packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-                        val drawable = packageManager.getApplicationIcon(pkg)
-                        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) drawable.bitmap else Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { b ->
-                            val canvas = Canvas(b); drawable.setBounds(0, 0, 64, 64); drawable.draw(canvas)
+                        val appInfo = packageManager.getApplicationInfo(pkg, 0)
+                        val label = if (pkg == home) "Home" else packageManager.getApplicationLabel(appInfo).toString()
+                        val drawable = packageManager.getApplicationIcon(appInfo)
+                        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                            drawable.bitmap
+                        } else Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { bitmap ->
+                            val canvas = Canvas(bitmap)
+                            drawable.setBounds(0, 0, canvas.width, canvas.height)
+                            drawable.draw(canvas)
                         }
                         ForegroundAppInfo(label, pkg, bitmap)
                     }.getOrNull()
-                    IslandStateBus.setForegroundApp(app)
+                    // PackageManager lookups can finish out of order when users switch apps
+                    // rapidly. Never publish an icon that belongs to a stale window event.
+                    if (pkg == lastForegroundPackage) {
+                        IslandStateBus.setForegroundApp(app)
+                        if (app == null) lastForegroundPackage = null // Retry if PackageManager temporarily failed.
+                    }
                 }
             }
             val cfg = IslandConfigStore.config.value

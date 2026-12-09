@@ -75,6 +75,7 @@ fun AppIconPillComponent(
                 (fadeIn(tween(140)) + scaleIn(initialScale = 0.72f, animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f)))
                     .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.72f))
             },
+            contentKey = { app -> app.packageName },
             label = "foregroundIconDropTrail"
         ) { app ->
             app.icon?.let {
@@ -82,7 +83,7 @@ fun AppIconPillComponent(
                     bitmap = it.asImageBitmap(),
                     contentDescription = app.label,
                     modifier = Modifier.fillMaxSize().clip(shape),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Fit
                 )
             }
         }

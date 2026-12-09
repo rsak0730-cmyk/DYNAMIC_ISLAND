@@ -42,6 +42,35 @@ enum class NotchPetStyle(val key: String, val label: String) {
     }
 }
 
+enum class IslandGestureAction(val key: String, val label: String) {
+    EXTEND_HUB("extend_hub", "Extend Pill Hub"),
+    FLIP_CLOCK("flip_clock", "Flip Clock Glance"),
+    TOGGLE_TORCH("toggle_torch", "Toggle Flashlight"),
+    SCREENSHOT("screenshot", "Take Screenshot"),
+    SCROLL_TOP("scroll_top", "Scroll Feed Top"),
+    OPEN_APP("open_app", "Open Active App"),
+    LOCK_SCREEN("lock_screen", "Lock Screen"),
+    NONE("none", "Disabled");
+
+    companion object {
+        fun fromKey(key: String?, fallback: IslandGestureAction): IslandGestureAction =
+            entries.firstOrNull { it.key == key } ?: fallback
+    }
+}
+
+enum class SwipeGestureMode(val key: String, val label: String) {
+    SMART_VOL_BRIGHTNESS("smart_vol_brt", "Auto Vol / Brightness"),
+    VOLUME_ONLY("volume_only", "Media Volume"),
+    BRIGHTNESS_ONLY("brightness_only", "Screen Brightness"),
+    MEDIA_TRACK("media_track", "Next / Prev Track"),
+    NONE("none", "Disabled");
+
+    companion object {
+        fun fromKey(key: String?): SwipeGestureMode =
+            entries.firstOrNull { it.key == key } ?: SMART_VOL_BRIGHTNESS
+    }
+}
+
 data class SavedTrackItem(
     val title: String,
     val artist: String,
@@ -51,24 +80,35 @@ data class SavedTrackItem(
 
 data class IslandSettings(
     val enabled: Boolean = true,
+    val autoFitCameraCutout: Boolean = true,
     val idleStyle: IslandIdleStyle = IslandIdleStyle.CAMERA_ATTACHED,
     val auraTheme: AuraTheme = AuraTheme.CYBER_PIXEL,
     val autoChromaTint: Boolean = true,
     val notchPetStyle: NotchPetStyle = NotchPetStyle.CYBER_CAT,
+    // Gesture & Action Settings
+    val singleTapAction: IslandGestureAction = IslandGestureAction.EXTEND_HUB,
+    val doubleTapAction: IslandGestureAction = IslandGestureAction.FLIP_CLOCK,
+    val longPressAction: IslandGestureAction = IslandGestureAction.TOGGLE_TORCH,
+    val swipeGestureMode: SwipeGestureMode = SwipeGestureMode.SMART_VOL_BRIGHTNESS,
+    // Main Pill RGB 1px Shimmer Border & Mini Pill Loop
+    val rgbCircularBorderEnabled: Boolean = true,
+    val miniPillPulseLoopEnabled: Boolean = true,
+    val alwaysShowChargingPill: Boolean = true,
+    // Geometry & Position
     val offsetXDp: Float = 0f,
     val offsetYDp: Float = 0f,
-    val cameraCollarWidthDp: Float = 78f,
-    val cameraCollarHeightDp: Float = 34f,
-    val earCurveRadiusDp: Float = 14f,
-    val compactPillWidthDp: Float = 208f,
-    val compactPillHeightDp: Float = 38f,
+    val cameraCollarWidthDp: Float = 76f,
+    val cameraCollarHeightDp: Float = 33f,
+    val earCurveRadiusDp: Float = 13f,
+    val compactPillWidthDp: Float = 196f,
+    val compactPillHeightDp: Float = 36f,
     val pillCornerRadiusDp: Float = 22f,
     val activeTopDropDp: Float = 4f,
+    // Feature Toggles
     val pixelMatrixEnabled: Boolean = true,
     val pixelGlowStrength: Float = 0.85f,
     val realBeatVisualizer: Boolean = true,
     val detectInAppAudioReels: Boolean = true,
-    val smartSwipeSlider: Boolean = true,
     val mapsNavigationPill: Boolean = true,
     val smartOtpGrabber: Boolean = true,
     val privacyRadarEnabled: Boolean = true,
@@ -88,13 +128,21 @@ data class IslandSettings(
 )
 
 object IslandConfig {
-    private const val PREFS_NAME = "ios27_island_a14_v4"
+    private const val PREFS_NAME = "ios27_island_a14_v6"
 
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_AUTO_FIT_CUTOUT = "auto_fit_cutout"
     private const val KEY_IDLE_STYLE = "idle_style"
     private const val KEY_AURA_THEME = "aura_theme"
     private const val KEY_AUTO_CHROMA = "auto_chroma"
     private const val KEY_NOTCH_PET = "notch_pet"
+    private const val KEY_SINGLE_TAP = "gesture_single_tap"
+    private const val KEY_DOUBLE_TAP = "gesture_double_tap"
+    private const val KEY_LONG_PRESS = "gesture_long_press"
+    private const val KEY_SWIPE_MODE = "gesture_swipe_mode"
+    private const val KEY_RGB_BORDER = "rgb_circular_border"
+    private const val KEY_MINI_LOOP = "mini_pill_pulse_loop"
+    private const val KEY_ALWAYS_CHARGING = "always_show_charging"
     private const val KEY_OFFSET_X = "offset_x_dp"
     private const val KEY_OFFSET_Y = "offset_y_dp"
     private const val KEY_COLLAR_W = "collar_w_dp"
@@ -108,7 +156,6 @@ object IslandConfig {
     private const val KEY_PIXEL_GLOW = "pixel_glow"
     private const val KEY_BEAT_VIZ = "beat_viz"
     private const val KEY_IN_APP_AUDIO = "detect_in_app_audio"
-    private const val KEY_SMART_SWIPE = "smart_swipe"
     private const val KEY_MAPS_PILL = "maps_pill"
     private const val KEY_SMART_OTP = "smart_otp"
     private const val KEY_PRIVACY_RADAR = "privacy_radar"
@@ -141,24 +188,40 @@ object IslandConfig {
         prefs = sp
         _settings.value = IslandSettings(
             enabled = sp.getBoolean(KEY_ENABLED, true),
+            autoFitCameraCutout = sp.getBoolean(KEY_AUTO_FIT_CUTOUT, true),
             idleStyle = IslandIdleStyle.fromKey(sp.getString(KEY_IDLE_STYLE, null)),
             auraTheme = AuraTheme.fromKey(sp.getString(KEY_AURA_THEME, null)),
             autoChromaTint = sp.getBoolean(KEY_AUTO_CHROMA, true),
             notchPetStyle = NotchPetStyle.fromKey(sp.getString(KEY_NOTCH_PET, null)),
+            singleTapAction = IslandGestureAction.fromKey(
+                sp.getString(KEY_SINGLE_TAP, null),
+                IslandGestureAction.EXTEND_HUB
+            ),
+            doubleTapAction = IslandGestureAction.fromKey(
+                sp.getString(KEY_DOUBLE_TAP, null),
+                IslandGestureAction.FLIP_CLOCK
+            ),
+            longPressAction = IslandGestureAction.fromKey(
+                sp.getString(KEY_LONG_PRESS, null),
+                IslandGestureAction.TOGGLE_TORCH
+            ),
+            swipeGestureMode = SwipeGestureMode.fromKey(sp.getString(KEY_SWIPE_MODE, null)),
+            rgbCircularBorderEnabled = sp.getBoolean(KEY_RGB_BORDER, true),
+            miniPillPulseLoopEnabled = sp.getBoolean(KEY_MINI_LOOP, true),
+            alwaysShowChargingPill = sp.getBoolean(KEY_ALWAYS_CHARGING, true),
             offsetXDp = sp.getFloat(KEY_OFFSET_X, 0f),
             offsetYDp = sp.getFloat(KEY_OFFSET_Y, 0f),
-            cameraCollarWidthDp = sp.getFloat(KEY_COLLAR_W, 78f),
-            cameraCollarHeightDp = sp.getFloat(KEY_COLLAR_H, 34f),
-            earCurveRadiusDp = sp.getFloat(KEY_EAR_RADIUS, 14f),
-            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 208f),
-            compactPillHeightDp = sp.getFloat(KEY_PILL_H, 38f),
+            cameraCollarWidthDp = sp.getFloat(KEY_COLLAR_W, 76f),
+            cameraCollarHeightDp = sp.getFloat(KEY_COLLAR_H, 33f),
+            earCurveRadiusDp = sp.getFloat(KEY_EAR_RADIUS, 13f),
+            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 196f),
+            compactPillHeightDp = sp.getFloat(KEY_PILL_H, 36f),
             pillCornerRadiusDp = sp.getFloat(KEY_PILL_CORNER, 22f),
             activeTopDropDp = sp.getFloat(KEY_ACTIVE_DROP, 4f),
             pixelMatrixEnabled = sp.getBoolean(KEY_PIXEL_MATRIX, true),
             pixelGlowStrength = sp.getFloat(KEY_PIXEL_GLOW, 0.85f),
             realBeatVisualizer = sp.getBoolean(KEY_BEAT_VIZ, true),
             detectInAppAudioReels = sp.getBoolean(KEY_IN_APP_AUDIO, true),
-            smartSwipeSlider = sp.getBoolean(KEY_SMART_SWIPE, true),
             mapsNavigationPill = sp.getBoolean(KEY_MAPS_PILL, true),
             smartOtpGrabber = sp.getBoolean(KEY_SMART_OTP, true),
             privacyRadarEnabled = sp.getBoolean(KEY_PRIVACY_RADAR, true),
@@ -217,11 +280,11 @@ object IslandConfig {
                 idleStyle = IslandIdleStyle.CAMERA_ATTACHED,
                 offsetXDp = 0f,
                 offsetYDp = 0f,
-                cameraCollarWidthDp = 78f,
-                cameraCollarHeightDp = 34f,
-                earCurveRadiusDp = 14f,
-                compactPillWidthDp = 208f,
-                compactPillHeightDp = 38f,
+                cameraCollarWidthDp = 76f,
+                cameraCollarHeightDp = 33f,
+                earCurveRadiusDp = 13f,
+                compactPillWidthDp = 196f,
+                compactPillHeightDp = 36f,
                 pillCornerRadiusDp = 22f,
                 activeTopDropDp = 4f
             )
@@ -234,8 +297,8 @@ object IslandConfig {
                 idleStyle = IslandIdleStyle.CAMERA_ATTACHED,
                 offsetXDp = centerOffsetXDp.roundToInt().toFloat().coerceIn(-40f, 40f),
                 offsetYDp = 0f,
-                cameraCollarWidthDp = (widthDp + 14f).roundToInt().toFloat().coerceIn(56f, 120f),
-                cameraCollarHeightDp = (heightDp + 6f).roundToInt().toFloat().coerceIn(26f, 52f)
+                cameraCollarWidthDp = (widthDp + 10f).roundToInt().toFloat().coerceIn(54f, 116f),
+                cameraCollarHeightDp = (heightDp + 4f).roundToInt().toFloat().coerceIn(26f, 50f)
             )
         }
     }
@@ -243,10 +306,18 @@ object IslandConfig {
     private fun persist(s: IslandSettings) {
         prefs?.edit()?.apply {
             putBoolean(KEY_ENABLED, s.enabled)
+            putBoolean(KEY_AUTO_FIT_CUTOUT, s.autoFitCameraCutout)
             putString(KEY_IDLE_STYLE, s.idleStyle.key)
             putString(KEY_AURA_THEME, s.auraTheme.key)
             putBoolean(KEY_AUTO_CHROMA, s.autoChromaTint)
             putString(KEY_NOTCH_PET, s.notchPetStyle.key)
+            putString(KEY_SINGLE_TAP, s.singleTapAction.key)
+            putString(KEY_DOUBLE_TAP, s.doubleTapAction.key)
+            putString(KEY_LONG_PRESS, s.longPressAction.key)
+            putString(KEY_SWIPE_MODE, s.swipeGestureMode.key)
+            putBoolean(KEY_RGB_BORDER, s.rgbCircularBorderEnabled)
+            putBoolean(KEY_MINI_LOOP, s.miniPillPulseLoopEnabled)
+            putBoolean(KEY_ALWAYS_CHARGING, s.alwaysShowChargingPill)
             putFloat(KEY_OFFSET_X, s.offsetXDp)
             putFloat(KEY_OFFSET_Y, s.offsetYDp)
             putFloat(KEY_COLLAR_W, s.cameraCollarWidthDp)
@@ -260,7 +331,6 @@ object IslandConfig {
             putFloat(KEY_PIXEL_GLOW, s.pixelGlowStrength)
             putBoolean(KEY_BEAT_VIZ, s.realBeatVisualizer)
             putBoolean(KEY_IN_APP_AUDIO, s.detectInAppAudioReels)
-            putBoolean(KEY_SMART_SWIPE, s.smartSwipeSlider)
             putBoolean(KEY_MAPS_PILL, s.mapsNavigationPill)
             putBoolean(KEY_SMART_OTP, s.smartOtpGrabber)
             putBoolean(KEY_PRIVACY_RADAR, s.privacyRadarEnabled)

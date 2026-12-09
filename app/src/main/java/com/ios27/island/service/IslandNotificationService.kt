@@ -9,6 +9,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.graphics.asImageBitmap
@@ -115,7 +116,8 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        val state = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+        val pbState = controller.playbackState
+        val state = pbState?.state ?: PlaybackState.STATE_NONE
         val isPlaying = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
         val meta = controller.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -126,8 +128,10 @@ class IslandNotificationService : NotificationListenerService() {
             ?: ""
         val artBitmap = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        val duration = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        val position = controller.playbackState?.position ?: 0L
+        val duration = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+        val position = (pbState?.position ?: 0L).coerceAtLeast(0L)
+        val speed = pbState?.playbackSpeed ?: 1.0f
+        val updatedAt = pbState?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
 
         IslandStateBus.updateMedia(
             MediaActivity(
@@ -138,7 +142,9 @@ class IslandNotificationService : NotificationListenerService() {
                 isInAppAudioOnly = false,
                 albumArt = artBitmap?.asImageBitmap(),
                 durationMs = duration,
-                positionMs = position
+                positionMs = position,
+                playbackSpeed = speed,
+                updatedAtElapsedMs = updatedAt
             )
         )
     }
@@ -209,19 +215,19 @@ class IslandNotificationService : NotificationListenerService() {
             }
         }
 
-        // 4. File Transfers & Downloads via Progress Extras
+        // 4. Live File Transfers & Downloads via Progress Extras
         val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
         if ((max > 0 && progress >= 0) || indeterminate) {
-            val done = max > 0 && progress >= max
+            val done = !indeterminate && max > 0 && progress >= max
             IslandStateBus.updateTransfer(
                 TransferActivity(
                     key = sbn.key,
                     packageName = pkg,
-                    title = title.ifEmpty { "Transferring file" },
+                    title = title.ifEmpty { "Transferring" },
                     progress = progress.coerceAtLeast(0),
-                    maxProgress = max.coerceAtLeast(100),
+                    maxProgress = max.coerceAtLeast(1),
                     indeterminate = indeterminate,
                     completed = done
                 )
@@ -231,7 +237,7 @@ class IslandNotificationService : NotificationListenerService() {
                     if (IslandStateBus.state.value.transfer?.key == sbn.key) {
                         IslandStateBus.updateTransfer(null)
                     }
-                }, 2200L)
+                }, 2000L)
             }
             return
         }

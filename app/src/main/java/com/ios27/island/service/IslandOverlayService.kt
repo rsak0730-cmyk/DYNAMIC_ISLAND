@@ -53,8 +53,10 @@ import com.ios27.island.data.CallPhase
 import com.ios27.island.data.DataBurnActivity
 import com.ios27.island.data.DetectedCutoutDp
 import com.ios27.island.data.IslandConfig
+import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandIdleStyle
 import com.ios27.island.data.IslandStateBus
+import com.ios27.island.data.SwipeGestureMode
 import com.ios27.island.ui.island.DynamicIslandOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -133,13 +135,10 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private val deviceActivityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_POWER_CONNECTED -> {
-                    val pct = readBatteryPercent()
-                    IslandStateBus.triggerDeviceEvent("Charging", "$pct% Battery", Color(0xFF22C55E))
-                }
+                Intent.ACTION_BATTERY_CHANGED,
+                Intent.ACTION_POWER_CONNECTED,
                 Intent.ACTION_POWER_DISCONNECTED -> {
-                    val pct = readBatteryPercent()
-                    IslandStateBus.triggerDeviceEvent("Unplugged", "$pct% Remaining", Color(0xFFF59E0B))
+                    syncBatteryChargingState(intent)
                 }
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                     val mode = audioManager?.ringerMode ?: return
@@ -219,10 +218,35 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
         attachOverlayWindow()
         registerDeviceReceiver()
+        syncBatteryChargingState(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         registerAudioWatcher()
         registerCallWatcher()
         observeWindowBounds()
         startTelemetryLoop()
+    }
+
+    private fun syncBatteryChargingState(batteryIntent: Intent?) {
+        if (batteryIntent == null) {
+            val pct = readBatteryPercent()
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val charging = bm?.isCharging == true
+            IslandStateBus.updateCharging(isCharging = charging, batteryPercent = pct, isFastCharging = false)
+            return
+        }
+        val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            plugged > 0
+        val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val pct = if (level >= 0) ((level * 100f) / scale).roundToInt() else readBatteryPercent()
+        val voltageMv = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
+        IslandStateBus.updateCharging(
+            isCharging = isCharging,
+            batteryPercent = pct,
+            isFastCharging = isCharging && voltageMv >= 4350
+        )
     }
 
     private fun initTorchAndPrivacyWatchers() {
@@ -357,46 +381,82 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         }
     }
 
-    /** Context-aware horizontal swipe: adjusts Media Volume if audio is playing, else Screen Brightness */
-    private fun handleSmartHorizontalSwipe(deltaFraction: Float) {
-        if (!IslandConfig.settings.value.smartSwipeSlider) return
-        val am = audioManager ?: return
-        val isAudioActive = IslandStateBus.state.value.media?.isPlaying == true || am.isMusicActive
-
-        if (isAudioActive) {
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            val targetVol = ((curVol.toFloat() / maxVol + deltaFraction) * maxVol)
-                .roundToInt()
-                .coerceIn(0, maxVol)
-            if (targetVol != curVol) {
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+    private fun executeConfiguredAction(action: IslandGestureAction) {
+        when (action) {
+            IslandGestureAction.EXTEND_HUB -> {
+                if (!IslandStateBus.state.value.hasActiveContent) {
+                    IslandStateBus.setManualExtended(true)
+                } else {
+                    IslandStateBus.setExpanded(!IslandStateBus.state.value.isExpanded)
+                }
             }
-            IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
-        } else {
-            if (Settings.System.canWrite(this)) {
-                val curBright = Settings.System.getInt(
-                    contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS,
-                    128
-                )
-                val nextBright = (curBright + (deltaFraction * 255f).roundToInt()).coerceIn(10, 255)
-                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, nextBright)
-                IslandStateBus.showSwipeHud(isVolume = false, fraction = nextBright / 255f)
-            } else {
-                // Fallback to media volume if WRITE_SETTINGS is not granted yet
-                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                val targetVol = ((curVol.toFloat() / maxVol + deltaFraction) * maxVol)
-                    .roundToInt()
-                    .coerceIn(0, maxVol)
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
+            IslandGestureAction.FLIP_CLOCK -> IslandStateBus.triggerFlipClockGlance()
+            IslandGestureAction.TOGGLE_TORCH -> toggleTorch()
+            IslandGestureAction.SCREENSHOT -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                }
             }
+            IslandGestureAction.SCROLL_TOP -> scrollActiveFeedToTop()
+            IslandGestureAction.OPEN_APP -> {
+                val pkg = IslandStateBus.state.value.activePackageName
+                if (pkg.isNotBlank()) launchPackage(pkg)
+            }
+            IslandGestureAction.LOCK_SCREEN -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+                }
+            }
+            IslandGestureAction.NONE -> Unit
         }
     }
 
-    /** Scrolls the active feed back toward the top via AccessibilityNodeInfo */
+    private fun handleConfiguredHorizontalSwipe(deltaFraction: Float) {
+        val mode = IslandConfig.settings.value.swipeGestureMode
+        if (mode == SwipeGestureMode.NONE) return
+        val am = audioManager ?: return
+
+        when (mode) {
+            SwipeGestureMode.MEDIA_TRACK -> {
+                if (deltaFraction > 0.05f) {
+                    IslandStateBus.mediaTransport.onNext()
+                } else if (deltaFraction < -0.05f) {
+                    IslandStateBus.mediaTransport.onPrevious()
+                }
+            }
+            SwipeGestureMode.VOLUME_ONLY -> adjustVolume(am, deltaFraction)
+            SwipeGestureMode.BRIGHTNESS_ONLY -> adjustBrightness(am, deltaFraction)
+            SwipeGestureMode.SMART_VOL_BRIGHTNESS -> {
+                val isAudioActive = IslandStateBus.state.value.media?.isPlaying == true || am.isMusicActive
+                if (isAudioActive) adjustVolume(am, deltaFraction) else adjustBrightness(am, deltaFraction)
+            }
+            SwipeGestureMode.NONE -> Unit
+        }
+    }
+
+    private fun adjustVolume(am: AudioManager, deltaFraction: Float) {
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val targetVol = ((curVol.toFloat() / maxVol + deltaFraction) * maxVol)
+            .roundToInt()
+            .coerceIn(0, maxVol)
+        if (targetVol != curVol) {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+        }
+        IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
+    }
+
+    private fun adjustBrightness(am: AudioManager, deltaFraction: Float) {
+        if (Settings.System.canWrite(this)) {
+            val curBright = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val nextBright = (curBright + (deltaFraction * 255f).roundToInt()).coerceIn(10, 255)
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, nextBright)
+            IslandStateBus.showSwipeHud(isVolume = false, fraction = nextBright / 255f)
+        } else {
+            adjustVolume(am, deltaFraction)
+        }
+    }
+
     private fun scrollActiveFeedToTop() {
         val root = rootInActiveWindow ?: return
         scrollNodeBackward(root, depth = 0)
@@ -500,7 +560,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                         } catch (_: Exception) {
                         }
                     },
-                    onSmartHorizontalSwipe = { delta -> handleSmartHorizontalSwipe(delta) },
+                    onExecuteGestureAction = { act -> executeConfiguredAction(act) },
+                    onSmartHorizontalSwipe = { delta -> handleConfiguredHorizontalSwipe(delta) },
                     onScrollToTop = { scrollActiveFeedToTop() }
                 )
             }
@@ -510,6 +571,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         composeView = view
         try {
             windowManager.addView(view, params)
+            view.requestApplyInsets()
         } catch (_: Exception) {
         }
     }
@@ -526,7 +588,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     val hiddenByEnv = (st.isLandscape && !cfg.gamerHudInLandscape) ||
                         (cfg.autoHideInFullscreen && st.isFullscreenImmersive && !showGamerBadge)
                     val shouldHide = !cfg.enabled || hiddenByEnv
-                    val hasMiniPill = st.secondarySlot != null && !st.isExpanded
+                    val miniCount = if (!st.isExpanded) st.secondarySlots.size else 0
 
                     val targetWidthDp: Float
                     val targetHeightDp: Float
@@ -545,17 +607,24 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             targetHeightDp = 216f
                         }
                         st.hasActiveContent -> {
-                            val miniExtra = if (hasMiniPill) 44f else 0f
-                            targetWidthDp = cfg.compactPillWidthDp + miniExtra + 34f
-                            targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 24f
+                            val shrunkMainDp = when (miniCount) {
+                                0 -> cfg.compactPillWidthDp
+                                1 -> (cfg.compactPillWidthDp * 0.78f).coerceAtLeast(148f)
+                                2 -> (cfg.compactPillWidthDp * 0.64f).coerceAtLeast(124f)
+                                3 -> (cfg.compactPillWidthDp * 0.54f).coerceAtLeast(106f)
+                                else -> 92f
+                            }
+                            val miniClusterDp = miniCount * (32f + 4f)
+                            targetWidthDp = (shrunkMainDp + miniClusterDp + 24f).coerceAtMost(356f)
+                            targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 20f
                         }
                         cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 36f
-                            targetHeightDp = cfg.cameraCollarHeightDp + 16f
+                            targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 32f
+                            targetHeightDp = cfg.cameraCollarHeightDp + 14f
                         }
                         else -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + 36f
-                            targetHeightDp = cfg.cameraCollarHeightDp + 20f
+                            targetWidthDp = cfg.cameraCollarWidthDp + 32f
+                            targetHeightDp = cfg.cameraCollarHeightDp + 18f
                         }
                     }
 
@@ -569,7 +638,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
                     if (isShrinking && !shouldHide) {
                         shrinkDelayJob = serviceScope.launch {
-                            delay(320L)
+                            delay(340L)
                             applyWindowParams(view, params, newW, newH, newX, newY)
                         }
                     } else {
@@ -632,6 +701,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
     private fun registerDeviceReceiver() {
         val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)

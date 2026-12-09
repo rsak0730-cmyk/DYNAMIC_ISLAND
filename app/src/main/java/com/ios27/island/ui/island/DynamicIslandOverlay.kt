@@ -4,7 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.BatteryManager
-import androidx.compose.animation.AnimatedVisibility
+import android.os.SystemClock
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,15 +14,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -82,19 +84,23 @@ import androidx.compose.ui.util.lerp
 import com.ios27.island.data.AuraTheme
 import com.ios27.island.data.BluetoothDeviceActivity
 import com.ios27.island.data.CallPhase
+import com.ios27.island.data.ChargingActivity
 import com.ios27.island.data.DataBurnActivity
 import com.ios27.island.data.FocusSessionActivity
 import com.ios27.island.data.GamerHudMetrics
 import com.ios27.island.data.IslandConfig
+import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandIdleStyle
 import com.ios27.island.data.IslandSlotType
 import com.ios27.island.data.IslandStateBus
+import com.ios27.island.data.MediaActivity
 import com.ios27.island.data.NavigationActivity
 import com.ios27.island.data.NotchPetStyle
 import com.ios27.island.data.NotificationActionChip
 import com.ios27.island.data.OtpActivity
 import com.ios27.island.data.PrivacyRadarActivity
 import com.ios27.island.data.QuickHubPage
+import com.ios27.island.data.SwipeGestureMode
 import com.ios27.island.data.SwipeSliderHud
 import com.ios27.island.data.TimerActivity
 import kotlinx.coroutines.delay
@@ -188,6 +194,7 @@ private class CameraCollarToPillShape(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DynamicIslandOverlay(
     onExpandMediaApp: (String) -> Unit,
@@ -197,6 +204,7 @@ fun DynamicIslandOverlay(
     onOpenUpiScanner: () -> Unit = {},
     onOpenSongSearch: () -> Unit = {},
     onOpenDataSettings: () -> Unit = {},
+    onExecuteGestureAction: (IslandGestureAction) -> Unit = {},
     onSmartHorizontalSwipe: (Float) -> Unit = {},
     onScrollToTop: () -> Unit = {}
 ) {
@@ -261,6 +269,28 @@ fun DynamicIslandOverlay(
         }
     }
 
+    // Mini Pills Only: 1 second visible -> 2 seconds hidden continuous loop
+    val rawSecondarySlots = if (!state.isExpanded) state.secondarySlots else emptyList()
+    var miniPulseVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(rawSecondarySlots.isNotEmpty(), settings.miniPillPulseLoopEnabled) {
+        if (rawSecondarySlots.isEmpty() || !settings.miniPillPulseLoopEnabled) {
+            miniPulseVisible = true
+            return@LaunchedEffect
+        }
+        while (true) {
+            miniPulseVisible = true
+            delay(1000L)
+            miniPulseVisible = false
+            delay(2000L)
+        }
+    }
+
+    val miniFluidProgress by animateFloatAsState(
+        targetValue = if (rawSecondarySlots.isNotEmpty() && miniPulseVisible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+        label = "miniFluidDetach"
+    )
+
     val showGamerBadge = state.isLandscape && settings.gamerHudInLandscape && !state.isFullscreenImmersive
     val hiddenByEnv = (state.isLandscape && !settings.gamerHudInLandscape) ||
         (settings.autoHideInFullscreen && state.isFullscreenImmersive && !showGamerBadge)
@@ -276,10 +306,14 @@ fun DynamicIslandOverlay(
 
     val isAttachedMode = settings.idleStyle == IslandIdleStyle.CAMERA_ATTACHED
     val primarySlot = state.primarySlot
-    val secondarySlot = if (!state.isExpanded) state.secondarySlot else null
+    val effectiveMiniCount = if (miniFluidProgress > 0.05f) rawSecondarySlots.size else 0
+
+    // Keep music, calls, and Reels scrolling in the sleek default pill with pixel animations
+    val isDefaultPillLocked = primarySlot == IslandSlotType.CALL || primarySlot == IslandSlotType.MEDIA
+    val effectiveExpanded = state.isExpanded && !isDefaultPillLocked
 
     val targetMorph = when {
-        state.isExpanded -> 1f
+        effectiveExpanded -> 1f
         state.hasActiveContent -> 1f
         !isAttachedMode -> 1f
         else -> 0f
@@ -287,7 +321,7 @@ fun DynamicIslandOverlay(
 
     val morphProgress by animateFloatAsState(
         targetValue = targetMorph,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 410f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 390f),
         label = "islandMorph"
     )
 
@@ -298,18 +332,29 @@ fun DynamicIslandOverlay(
     }
     val idleHeightDp = settings.cameraCollarHeightDp
 
+    // Main pill shrinks smoothly to make room for up to 6 mini pills on the single line
+    val fullMainWidthDp = settings.compactPillWidthDp
+    val shrunkMainWidthDp = when (rawSecondarySlots.size) {
+        0 -> fullMainWidthDp
+        1 -> (fullMainWidthDp * 0.78f).coerceAtLeast(148f)
+        2 -> (fullMainWidthDp * 0.64f).coerceAtLeast(124f)
+        3 -> (fullMainWidthDp * 0.54f).coerceAtLeast(106f)
+        else -> 92f
+    }
+    val proportionalMainWidthDp = lerp(fullMainWidthDp, shrunkMainWidthDp, miniFluidProgress)
+
     val targetWidthDp = when {
-        state.isExpanded -> 340f
-        state.hasActiveContent -> settings.compactPillWidthDp
+        effectiveExpanded -> 340f
+        state.hasActiveContent -> proportionalMainWidthDp
         else -> idleWidthDp
     }
     val targetHeightDp = when {
-        state.isExpanded -> 196f
+        effectiveExpanded -> 196f
         state.hasActiveContent -> settings.compactPillHeightDp
         else -> idleHeightDp
     }
     val targetTopOffsetDp = when {
-        state.isExpanded -> settings.activeTopDropDp + 2f
+        effectiveExpanded -> settings.activeTopDropDp + 2f
         state.hasActiveContent -> settings.activeTopDropDp
         isAttachedMode -> 0f
         else -> 6f
@@ -317,17 +362,17 @@ fun DynamicIslandOverlay(
 
     val animWidthDp by animateFloatAsState(
         targetValue = targetWidthDp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 385f),
         label = "islandWidth"
     )
     val animHeightDp by animateFloatAsState(
         targetValue = targetHeightDp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 385f),
         label = "islandHeight"
     )
     val animTopOffsetDp by animateFloatAsState(
         targetValue = targetTopOffsetDp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 400f),
         label = "islandTopDrop"
     )
 
@@ -350,14 +395,14 @@ fun DynamicIslandOverlay(
         ),
         label = "shimmerSweep"
     )
-    val rgbHue by infiniteTransition.animateFloat(
+    val rgbAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "rgbHue"
+        label = "rgbCircularAngle"
     )
 
     val activePkg = state.activePackageName
@@ -367,6 +412,7 @@ fun DynamicIslandOverlay(
 
     val baseAccent = when (primarySlot) {
         IslandSlotType.CALL -> if (state.call.phase == CallPhase.RINGING) Color(0xFF10B981) else Color(0xFF22D3EE)
+        IslandSlotType.CHARGING -> Color(0xFF22C55E)
         IslandSlotType.OTP -> Color(0xFF38BDF8)
         IslandSlotType.PRIVACY -> if (state.privacy?.cameraActive == true) Color(0xFF22C55E) else Color(0xFFF59E0B)
         IslandSlotType.NAVIGATION -> Color(0xFF34D399)
@@ -380,7 +426,7 @@ fun DynamicIslandOverlay(
     }
 
     val accentColor = when (settings.auraTheme) {
-        AuraTheme.NEON_RGB -> Color.hsv(rgbHue, 0.85f, 1f)
+        AuraTheme.NEON_RGB -> Color.hsv(rgbAngle, 0.85f, 1f)
         AuraTheme.STEALTH_AMOLED -> Color.White.copy(alpha = 0.72f)
         AuraTheme.LIQUID_GLASS -> lerpColor(baseAccent, Color.White, 0.28f)
         AuraTheme.CYBER_PIXEL -> baseAccent
@@ -388,44 +434,40 @@ fun DynamicIslandOverlay(
 
     val morphDelta = abs(targetMorph - morphProgress)
     val isActivityLive = state.hasActiveContent || morphDelta > 0.03f
-    var lastTapMs by remember { mutableLongStateOf(0L) }
     var dragAccumPx by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Invisible camera-ring + left/right side tap & swipe zone when idle
+        // Invisible camera-ring + left/right side gesture zone when idle
         if (!state.hasActiveContent) {
             Box(
                 modifier = Modifier
-                    .width((idleWidthDp + 36f).dp)
-                    .height((idleHeightDp + 14f).dp)
-                    .pointerInput(settings.smartSwipeSlider) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccumPx = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragAccumPx += dragAmount
-                                if (abs(dragAccumPx) >= 24f) {
-                                    onSmartHorizontalSwipe(dragAccumPx / 260f)
-                                    dragAccumPx = 0f
+                    .width((idleWidthDp + 32f).dp)
+                    .height((idleHeightDp + 12f).dp)
+                    .pointerInput(settings.swipeGestureMode) {
+                        if (settings.swipeGestureMode != SwipeGestureMode.NONE) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragAccumPx = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumPx += dragAmount
+                                    if (abs(dragAccumPx) >= 24f) {
+                                        onSmartHorizontalSwipe(dragAccumPx / 260f)
+                                        dragAccumPx = 0f
+                                    }
                                 }
-                            }
-                        )
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapMs < 320L) {
-                            IslandStateBus.triggerFlipClockGlance()
-                        } else {
-                            IslandStateBus.setManualExtended(true)
+                            )
                         }
-                        lastTapMs = now
                     }
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onExecuteGestureAction(settings.singleTapAction) },
+                        onDoubleClick = { onExecuteGestureAction(settings.doubleTapAction) },
+                        onLongClick = { onExecuteGestureAction(settings.longPressAction) }
+                    )
             )
         }
 
@@ -434,23 +476,25 @@ fun DynamicIslandOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            // Primary Camera Collar / Extended Pill
+            // Primary Camera Collar / Shrinking Main Pill with 1px Shimmering RGB Border
             Box(
                 modifier = Modifier
                     .width(animWidthDp.dp)
                     .height(animHeightDp.dp)
-                    .pointerInput(settings.smartSwipeSlider) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccumPx = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragAccumPx += dragAmount
-                                if (abs(dragAccumPx) >= 24f) {
-                                    onSmartHorizontalSwipe(dragAccumPx / 260f)
-                                    dragAccumPx = 0f
+                    .pointerInput(settings.swipeGestureMode) {
+                        if (settings.swipeGestureMode != SwipeGestureMode.NONE) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragAccumPx = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumPx += dragAmount
+                                    if (abs(dragAccumPx) >= 24f) {
+                                        onSmartHorizontalSwipe(dragAccumPx / 260f)
+                                        dragAccumPx = 0f
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                     .drawWithCache {
                         val cornerPx = settings.pillCornerRadiusDp.dp.toPx()
@@ -484,35 +528,60 @@ fun DynamicIslandOverlay(
                         )
                     )
                     .background(Color.Black)
-                    .then(
-                        if (settings.auraTheme == AuraTheme.LIQUID_GLASS && morphProgress > 0.5f) {
-                            Modifier.border(
-                                1.dp,
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.34f),
-                                        accentColor.copy(alpha = 0.14f)
-                                    )
+                    .drawWithContent {
+                        drawContent()
+                        // 1px RGB colored glowy border that shimmers in circular motion
+                        if (settings.rgbCircularBorderEnabled && morphProgress > 0.15f) {
+                            val r = settings.pillCornerRadiusDp.dp.toPx()
+                                .coerceAtMost(minOf(size.width, size.height) / 2f)
+                            val rgbSweep = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color(0xFFFF2A85),
+                                    Color(0xFF8B5CF6),
+                                    Color(0xFF06B6D4),
+                                    Color(0xFF10B981),
+                                    Color(0xFFF59E0B),
+                                    Color(0xFFFF2A85)
                                 ),
-                                RoundedCornerShape(settings.pillCornerRadiusDp.dp)
+                                center = center
                             )
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        when {
-                            !state.hasActiveContent -> IslandStateBus.setManualExtended(true)
-                            state.isExpanded -> {
-                                IslandStateBus.setExpanded(false)
-                                IslandStateBus.setManualExtended(false)
+                            rotate(degrees = rgbAngle, pivot = center) {
+                                // Outer soft 3px halo
+                                drawRoundRect(
+                                    brush = rgbSweep,
+                                    cornerRadius = CornerRadius(r, r),
+                                    alpha = 0.34f * morphProgress,
+                                    style = Stroke(width = 3f)
+                                )
+                                // Crisp 1px RGB shimmering border
+                                drawRoundRect(
+                                    brush = rgbSweep,
+                                    cornerRadius = CornerRadius(r, r),
+                                    alpha = 0.95f * morphProgress,
+                                    style = Stroke(width = 1f)
+                                )
                             }
-                            else -> IslandStateBus.setExpanded(true)
                         }
                     }
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            when {
+                                !state.hasActiveContent -> onExecuteGestureAction(settings.singleTapAction)
+                                isDefaultPillLocked -> {
+                                    if (activePkg.isNotBlank()) onExpandMediaApp(activePkg)
+                                }
+                                effectiveExpanded -> {
+                                    IslandStateBus.setExpanded(false)
+                                    IslandStateBus.setManualExtended(false)
+                                }
+                                else -> IslandStateBus.setExpanded(true)
+                            }
+                        },
+                        onDoubleClick = { onExecuteGestureAction(settings.doubleTapAction) },
+                        onLongClick = { onExecuteGestureAction(settings.longPressAction) }
+                    )
             ) {
                 if (settings.pixelMatrixEnabled &&
                     (isActivityLive || morphProgress > 0.04f || settings.notchPetStyle != NotchPetStyle.NONE)
@@ -530,12 +599,11 @@ fun DynamicIslandOverlay(
                         isRinging = primarySlot == IslandSlotType.CALL && state.call.phase == CallPhase.RINGING,
                         isActiveAudio = (primarySlot == IslandSlotType.MEDIA && state.media?.isPlaying == true) ||
                             (primarySlot == IslandSlotType.CALL && state.call.phase == CallPhase.ACTIVE) ||
+                            primarySlot == IslandSlotType.CHARGING ||
                             primarySlot == IslandSlotType.DEVICE_EVENT,
                         beatBands = state.beatBands,
                         transferFraction = if (primarySlot == IslandSlotType.TRANSFER) {
-                            state.transfer?.let {
-                                if (it.maxProgress > 0) it.progress.toFloat() / it.maxProgress else 0.5f
-                            }
+                            state.transfer?.realFraction
                         } else {
                             null
                         }
@@ -547,7 +615,7 @@ fun DynamicIslandOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = if (effectiveMiniCount >= 2) 7.dp else 11.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         val activeSwipe = state.swipeHud
@@ -567,7 +635,16 @@ fun DynamicIslandOverlay(
                                         accentColor = accentColor,
                                         beatBands = state.beatBands,
                                         wavePhase = wavePhase,
-                                        expanded = state.isExpanded,
+                                        compactMode = effectiveMiniCount >= 2,
+                                        alpha = contentAlpha
+                                    )
+                                }
+                                IslandSlotType.CHARGING -> {
+                                    ChargingIslandContent(
+                                        charging = state.charging,
+                                        accentColor = accentColor,
+                                        wavePhase = wavePhase,
+                                        compactMode = effectiveMiniCount >= 2,
                                         alpha = contentAlpha
                                     )
                                 }
@@ -633,7 +710,7 @@ fun DynamicIslandOverlay(
                                             session = focus,
                                             steps = state.sessionSteps,
                                             accentColor = accentColor,
-                                            expanded = state.isExpanded,
+                                            expanded = effectiveExpanded,
                                             alpha = contentAlpha,
                                             onStop = { IslandStateBus.stopFocusSession() }
                                         )
@@ -655,6 +732,7 @@ fun DynamicIslandOverlay(
                                             title = tr.title,
                                             progress = tr.progress,
                                             maxProgress = tr.maxProgress,
+                                            indeterminate = tr.indeterminate,
                                             completed = tr.completed,
                                             appIcon = if (settings.showActiveAppIcon) appVisual?.icon else null,
                                             accentColor = accentColor,
@@ -671,7 +749,7 @@ fun DynamicIslandOverlay(
                                             actions = notif.actions,
                                             appIcon = if (settings.showActiveAppIcon) appVisual?.icon else null,
                                             accentColor = accentColor,
-                                            expanded = state.isExpanded,
+                                            expanded = effectiveExpanded,
                                             alpha = contentAlpha,
                                             onMuteApp = {
                                                 IslandConfig.mutePackage(notif.packageName)
@@ -684,20 +762,14 @@ fun DynamicIslandOverlay(
                                 IslandSlotType.MEDIA -> {
                                     state.media?.let { m ->
                                         MediaIslandContent(
-                                            title = m.title,
-                                            artist = m.artist,
-                                            isInAppReels = m.isInAppAudioOnly,
+                                            media = m,
                                             albumArt = m.albumArt,
                                             appIcon = if (settings.showActiveAppIcon) appVisual?.icon else null,
-                                            durationMs = m.durationMs,
-                                            positionMs = m.positionMs,
                                             accentColor = accentColor,
                                             beatBands = state.beatBands,
                                             wavePhase = wavePhase,
-                                            expanded = state.isExpanded,
-                                            alpha = contentAlpha,
-                                            onSaveTrack = onOpenSongSearch,
-                                            onOpenApp = { onExpandMediaApp(m.packageName) }
+                                            compactMode = effectiveMiniCount >= 2,
+                                            alpha = contentAlpha
                                         )
                                     }
                                 }
@@ -741,7 +813,7 @@ fun DynamicIslandOverlay(
                                         upiId = settings.upiId,
                                         steps = state.sessionSteps,
                                         stepGoal = settings.dailyStepGoal,
-                                        expanded = state.isExpanded,
+                                        expanded = effectiveExpanded,
                                         alpha = contentAlpha,
                                         onOpenApp = {
                                             IslandStateBus.setManualExtended(false)
@@ -777,71 +849,245 @@ fun DynamicIslandOverlay(
                 }
             }
 
-            // Detached Companion Mini Pill (Tap to swap, swipe inward to tuck away)
-            AnimatedVisibility(
-                visible = secondarySlot != null && morphProgress > 0.55f,
-                enter = fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 420f)),
-                exit = fadeOut(tween(160)) + scaleOut(tween(160))
-            ) {
-                val secPkg = state.packageForSlot(secondarySlot).orEmpty()
-                val secVisual = remember(secPkg) {
-                    if (secPkg.isNotBlank()) IslandStateBus.getOrLoadAppVisual(context, secPkg) else null
-                }
-                val secColor = when (secondarySlot) {
-                    IslandSlotType.CALL -> Color(0xFF10B981)
-                    IslandSlotType.OTP -> Color(0xFF38BDF8)
-                    IslandSlotType.PRIVACY -> Color(0xFFF59E0B)
-                    IslandSlotType.NAVIGATION -> Color(0xFF34D399)
-                    IslandSlotType.FOCUS_TIMER -> Color(0xFFA855F7)
-                    IslandSlotType.TIMER -> Color(0xFFF59E0B)
-                    else -> secVisual?.accentColor ?: Color(0xFF38BDF8)
-                }
-                val ringFraction = when (secondarySlot) {
-                    IslandSlotType.TRANSFER -> state.transfer?.let {
-                        if (it.maxProgress > 0) (it.progress.toFloat() / it.maxProgress).coerceIn(0f, 1f) else 0.5f
-                    }
-                    IslandSlotType.FOCUS_TIMER -> (state.sessionSteps.toFloat() / settings.dailyStepGoal.coerceAtLeast(100))
-                        .coerceIn(0.08f, 1f)
-                    else -> null
-                }
+            // Fluid Detaching Circular Mini Pills (Up to 6 on the same line, 1s visible / 2s hidden loop)
+            if (rawSecondarySlots.isNotEmpty() && miniFluidProgress > 0.02f && morphProgress > 0.45f) {
+                val pillSize = 32.dp
+                rawSecondarySlots.forEachIndexed { idx, slot ->
+                    key(slot) {
+                        val stagger = (1f - idx * 0.08f).coerceIn(0.55f, 1f)
+                        val itemProgress = (miniFluidProgress * stagger).coerceIn(0f, 1f)
+                        val detachOffsetPx = with(LocalDensity.current) {
+                            (-16.dp.toPx()) * (1f - itemProgress)
+                        }
 
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(settings.compactPillHeightDp.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(1.5.dp, secColor.copy(alpha = 0.65f), CircleShape)
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures { change, dragAmount ->
-                                change.consume()
-                                if (dragAmount < -18f) {
-                                    IslandStateBus.tuckSecondaryPill(true)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.graphicsLayer {
+                                translationX = detachOffsetPx
+                                scaleX = 0.35f + 0.65f * itemProgress
+                                scaleY = 0.35f + 0.65f * itemProgress
+                                alpha = itemProgress
+                            }
+                        ) {
+                            // Viscous liquid detachment bridge between pills during separation
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (itemProgress in 0.12f..0.78f) {
+                                    val neckAlpha = (1f - abs(itemProgress - 0.45f) * 2.5f).coerceIn(0f, 0.95f)
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawLine(
+                                            color = Color.Black.copy(alpha = neckAlpha),
+                                            start = Offset(0f, size.height / 2f),
+                                            end = Offset(size.width, size.height / 2f),
+                                            strokeWidth = 6.dp.toPx() * (1f - itemProgress * 0.6f),
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        .clickable { IslandStateBus.toggleSwapSlots() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (ringFraction != null) {
-                        Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
-                            drawArc(
-                                color = secColor,
-                                startAngle = -90f,
-                                sweepAngle = 360f * ringFraction,
-                                useCenter = false,
-                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+
+                            CircularActivityMiniPill(
+                                slot = slot,
+                                pillSizeDp = pillSize,
+                                wavePhase = wavePhase,
+                                beatBands = state.beatBands,
+                                stepGoal = settings.dailyStepGoal,
+                                onPromote = { IslandStateBus.promoteSlot(slot) },
+                                onTuck = { IslandStateBus.tuckSecondaryPill(true) }
                             )
                         }
                     }
-                    AppAvatarBadge(
-                        icon = secVisual?.icon,
-                        accentColor = secColor,
-                        sizeDp = 22.dp
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircularActivityMiniPill(
+    slot: IslandSlotType,
+    pillSizeDp: Dp,
+    wavePhase: Float,
+    beatBands: List<Float>,
+    stepGoal: Int,
+    onPromote: () -> Unit,
+    onTuck: () -> Unit
+) {
+    val context = LocalContext.current
+    val state by IslandStateBus.state.collectAsState()
+    val pkg = state.packageForSlot(slot).orEmpty()
+    val visual = remember(pkg) {
+        if (pkg.isNotBlank()) IslandStateBus.getOrLoadAppVisual(context, pkg) else null
+    }
+
+    val color = when (slot) {
+        IslandSlotType.CALL -> Color(0xFF10B981)
+        IslandSlotType.CHARGING -> Color(0xFF22C55E)
+        IslandSlotType.OTP -> Color(0xFF38BDF8)
+        IslandSlotType.PRIVACY -> Color(0xFFF59E0B)
+        IslandSlotType.NAVIGATION -> Color(0xFF34D399)
+        IslandSlotType.BLUETOOTH -> Color(0xFF60A5FA)
+        IslandSlotType.DATA_ALERT -> Color(0xFFF97316)
+        IslandSlotType.FOCUS_TIMER -> Color(0xFFA855F7)
+        IslandSlotType.TIMER -> Color(0xFFF59E0B)
+        else -> visual?.accentColor ?: Color(0xFF38BDF8)
+    }
+
+    val pulseAlpha = 0.50f + 0.45f * abs(sin(wavePhase * 1.5f))
+
+    Box(
+        modifier = Modifier
+            .size(pillSizeDp)
+            .clip(CircleShape)
+            .background(Color.Black)
+            .border(1.3.dp, color.copy(alpha = pulseAlpha), CircleShape)
+            .pointerInput(slot) {
+                detectHorizontalDragGestures { change, dragAmount ->
+                    change.consume()
+                    if (dragAmount < -18f) onTuck()
+                }
+            }
+            .clickable { onPromote() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+            when (slot) {
+                IslandSlotType.CHARGING -> {
+                    val frac = (state.charging.batteryPercent / 100f).coerceIn(0.05f, 1f)
+                    drawArc(
+                        color = color,
+                        startAngle = -90f,
+                        sweepAngle = 360f * frac,
+                        useCenter = false,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+                IslandSlotType.TRANSFER -> {
+                    val frac = state.transfer?.realFraction
+                    if (frac != null) {
+                        drawArc(
+                            color = color,
+                            startAngle = -90f,
+                            sweepAngle = 360f * frac,
+                            useCenter = false,
+                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    } else {
+                        val spinDeg = ((wavePhase / (2f * PI.toFloat())) * 360f) % 360f
+                        drawArc(
+                            color = color,
+                            startAngle = spinDeg,
+                            sweepAngle = 120f,
+                            useCenter = false,
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                IslandSlotType.FOCUS_TIMER -> {
+                    val frac = (state.sessionSteps.toFloat() / stepGoal.coerceAtLeast(100)).coerceIn(0.08f, 1f)
+                    drawArc(
+                        color = color,
+                        startAngle = -90f,
+                        sweepAngle = 360f * frac,
+                        useCenter = false,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+                IslandSlotType.CALL -> {
+                    val rFactor = 0.65f + 0.32f * abs(sin(wavePhase * 1.8f))
+                    drawCircle(
+                        color = color.copy(alpha = 0.50f),
+                        radius = (size.minDimension / 2f) * rFactor,
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                }
+                IslandSlotType.MEDIA -> {
+                    val dotR = 1.5.dp.toPx()
+                    for (i in 0..2) {
+                        val b = beatBands.getOrElse(i) { 0.4f }
+                        val lift = b * 3.dp.toPx() * abs(sin(wavePhase + i * 1.2f))
+                        val cx = size.width * (0.32f + i * 0.18f)
+                        val cy = size.height * 0.80f - lift
+                        drawCircle(color = color, radius = dotR, center = Offset(cx, cy))
+                    }
+                }
+                else -> {
+                    val startDeg = ((wavePhase / (2f * PI.toFloat())) * 360f) % 360f
+                    drawArc(
+                        color = color.copy(alpha = 0.85f),
+                        startAngle = startDeg,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
         }
+
+        if (slot == IslandSlotType.CHARGING) {
+            Text(
+                text = "${state.charging.batteryPercent}%",
+                color = color,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        } else {
+            AppAvatarBadge(
+                icon = visual?.icon,
+                accentColor = color,
+                sizeDp = 18.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChargingIslandContent(
+    charging: ChargingActivity,
+    accentColor: Color,
+    wavePhase: Float,
+    compactMode: Boolean,
+    alpha: Float
+) {
+    val pulse = 0.6f + 0.4f * abs(sin(wavePhase * 1.5f))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(accentColor.copy(alpha = 0.25f * pulse)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "⚡", color = accentColor, fontSize = 11.sp)
+        }
+        if (!compactMode) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (charging.isFastCharging) "Fast Charging" else "Charging",
+                color = Color.White.copy(alpha = alpha),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "${charging.batteryPercent}%",
+            color = accentColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
     }
 }
 
@@ -1128,8 +1374,8 @@ private fun PrivacyRadarContent(
     alpha: Float
 ) {
     val label = when {
-        privacy.cameraActive && privacy.micActive -> "Camera + Mic Active"
-        privacy.cameraActive -> "Camera In Use"
+        privacy.cameraActive && privacy.micActive -> "Camera + Mic"
+        privacy.cameraActive -> "Camera Active"
         else -> "Mic Listening"
     }
     Row(
@@ -1144,6 +1390,8 @@ private fun PrivacyRadarContent(
             color = Color.White.copy(alpha = alpha),
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Box(
@@ -1245,7 +1493,7 @@ private fun FocusSessionContent(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "Lock-In • $steps steps",
+            text = "Lock-In • $steps",
             color = Color.White.copy(alpha = alpha),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
@@ -1338,8 +1586,8 @@ private fun ManualQuickHubContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 22.dp)
-            Spacer(modifier = Modifier.width(8.dp))
+            AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 20.dp)
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = appLabel,
                 color = Color.White.copy(alpha = alpha),
@@ -1349,23 +1597,23 @@ private fun ManualQuickHubContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "$batteryPct%",
                 color = accentColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(18.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.14f))
                     .clickable { onCollapse() },
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = "×", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(text = "×", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     } else {
@@ -1670,8 +1918,8 @@ private fun TimerIslandContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 22.dp)
-        Spacer(modifier = Modifier.width(8.dp))
+        AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 20.dp)
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = timer.label,
             color = Color.White.copy(alpha = alpha),
@@ -1681,7 +1929,7 @@ private fun TimerIslandContent(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = formatted,
             color = accentColor,
@@ -1707,19 +1955,19 @@ private fun DeviceActivityContent(
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
+                .size(16.dp)
                 .clip(CircleShape)
                 .background(accentColor.copy(alpha = 0.28f)),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(accentColor)
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = title,
             color = Color.White.copy(alpha = alpha),
@@ -1729,14 +1977,15 @@ private fun DeviceActivityContent(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = subtitle,
             color = accentColor,
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         PixelEqualizerBars(accentColor = accentColor, beatBands = beatBands, wavePhase = wavePhase)
     }
 }
@@ -1745,7 +1994,7 @@ private fun DeviceActivityContent(
 private fun AppAvatarBadge(
     icon: androidx.compose.ui.graphics.ImageBitmap?,
     accentColor: Color,
-    sizeDp: Dp = 22.dp
+    sizeDp: Dp = 20.dp
 ) {
     if (icon != null) {
         Image(
@@ -1781,7 +2030,7 @@ private fun PixelEqualizerBars(
     wavePhase: Float,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(width = 24.dp, height = 16.dp)) {
+    Canvas(modifier = modifier.size(width = 22.dp, height = 14.dp)) {
         val barCount = 5
         val barW = size.width / (barCount * 2f)
         for (i in 0 until barCount) {
@@ -1803,22 +2052,35 @@ private fun PixelEqualizerBars(
 
 @Composable
 private fun MediaIslandContent(
-    title: String,
-    artist: String,
-    isInAppReels: Boolean,
+    media: MediaActivity,
     albumArt: androidx.compose.ui.graphics.ImageBitmap?,
     appIcon: androidx.compose.ui.graphics.ImageBitmap?,
-    durationMs: Long,
-    positionMs: Long,
     accentColor: Color,
     beatBands: List<Float>,
     wavePhase: Float,
-    expanded: Boolean,
-    alpha: Float,
-    onSaveTrack: () -> Unit,
-    onOpenApp: () -> Unit
+    compactMode: Boolean,
+    alpha: Float
 ) {
-    if (!expanded) {
+    // Live accurate playback progress ticker
+    var liveFraction by remember(media.packageName, media.durationMs, media.positionMs, media.isPlaying) {
+        mutableStateOf(media.liveProgressFraction())
+    }
+    LaunchedEffect(media.packageName, media.durationMs, media.positionMs, media.isPlaying) {
+        if (media.durationMs > 0L) {
+            while (media.isPlaying) {
+                liveFraction = media.liveProgressFraction(SystemClock.elapsedRealtime())
+                delay(500L)
+            }
+            liveFraction = media.liveProgressFraction(SystemClock.elapsedRealtime())
+        } else {
+            liveFraction = null
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.Center
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1827,93 +2089,40 @@ private fun MediaIslandContent(
             AppAvatarBadge(
                 icon = albumArt ?: appIcon,
                 accentColor = accentColor,
-                sizeDp = 22.dp
+                sizeDp = 20.dp
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title.ifEmpty { if (isInAppReels) "Reels Audio" else "Playing" },
-                color = Color.White.copy(alpha = alpha),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            if (!compactMode) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = media.title.ifEmpty { if (media.isInAppAudioOnly) "Reels" else "Playing" },
+                    color = Color.White.copy(alpha = alpha),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
             PixelEqualizerBars(accentColor = accentColor, beatBands = beatBands, wavePhase = wavePhase)
         }
-    } else {
-        val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0.45f
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppAvatarBadge(
-                    icon = albumArt ?: appIcon,
-                    accentColor = accentColor,
-                    sizeDp = 42.dp
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title.ifEmpty { "Active Audio" },
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = artist.ifEmpty { if (isInAppReels) "In-App Video / Reels" else "Media Session" },
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                PixelEqualizerBars(accentColor = accentColor, beatBands = beatBands, wavePhase = wavePhase)
-            }
-
+        val prog = liveFraction
+        if (prog != null && !compactMode) {
+            Spacer(modifier = Modifier.height(2.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(2.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.16f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(4.dp)
+                        .fillMaxWidth(prog)
+                        .height(2.dp)
                         .clip(CircleShape)
                         .background(accentColor)
                 )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!isInAppReels) {
-                    QuickChip("Prev", Color.White.copy(alpha = 0.4f), Modifier.weight(0.9f)) {
-                        IslandStateBus.mediaTransport.onPrevious()
-                    }
-                    QuickChip("Play/Pause", accentColor, Modifier.weight(1.3f)) {
-                        IslandStateBus.mediaTransport.onPlayPause()
-                    }
-                    QuickChip("Next", Color.White.copy(alpha = 0.4f), Modifier.weight(0.9f)) {
-                        IslandStateBus.mediaTransport.onNext()
-                    }
-                }
-                QuickChip("Save", Color(0xFFEC4899), Modifier.weight(0.9f), onSaveTrack)
-                QuickChip("Open", accentColor, Modifier.weight(0.9f), onOpenApp)
             }
         }
     }
@@ -1927,7 +2136,7 @@ private fun CallIslandContent(
     accentColor: Color,
     beatBands: List<Float>,
     wavePhase: Float,
-    expanded: Boolean,
+    compactMode: Boolean,
     alpha: Float
 ) {
     var elapsedSec by remember { mutableLongStateOf(0L) }
@@ -1944,7 +2153,7 @@ private fun CallIslandContent(
         val s = elapsedSec % 60
         String.format(Locale.US, "%02d:%02d", m, s)
     } else {
-        "Ringing"
+        "Ring"
     }
 
     Row(
@@ -1952,39 +2161,41 @@ private fun CallIslandContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(accentColor.copy(alpha = 0.25f)),
+            contentAlignment = Alignment.Center
+        ) {
             Box(
                 modifier = Modifier
-                    .size(if (expanded) 34.dp else 20.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
+                    .background(accentColor)
+            )
+        }
+        if (!compactMode) {
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = callerName.ifEmpty { "Call" },
                 color = Color.White.copy(alpha = alpha),
-                fontSize = if (expanded) 14.sp else 12.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = timerLabel,
             color = accentColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         PixelEqualizerBars(accentColor = accentColor, beatBands = beatBands, wavePhase = wavePhase)
     }
 }
@@ -1994,19 +2205,24 @@ private fun TransferIslandContent(
     title: String,
     progress: Int,
     maxProgress: Int,
+    indeterminate: Boolean,
     completed: Boolean,
     appIcon: androidx.compose.ui.graphics.ImageBitmap?,
     accentColor: Color,
     alpha: Float
 ) {
-    val pct = if (maxProgress > 0) ((progress * 100f) / maxProgress).toInt().coerceIn(0, 100) else 0
+    val pct = if (!indeterminate && maxProgress > 0) {
+        ((progress * 100f) / maxProgress).roundToInt().coerceIn(0, 100)
+    } else {
+        -1
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 22.dp)
-        Spacer(modifier = Modifier.width(8.dp))
+        AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 20.dp)
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = if (completed) "Done" else title,
             color = Color.White.copy(alpha = alpha),
@@ -2016,11 +2232,15 @@ private fun TransferIslandContent(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = if (completed) "100%" else "$pct%",
+            text = when {
+                completed -> "100%"
+                pct >= 0 -> "$pct%"
+                else -> "Live"
+            },
             color = accentColor,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )
     }
@@ -2044,8 +2264,8 @@ private fun NotificationIslandContent(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 22.dp)
-            Spacer(modifier = Modifier.width(8.dp))
+            AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 20.dp)
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = title.ifEmpty { body },
                 color = Color.White.copy(alpha = alpha),
@@ -2139,7 +2359,7 @@ private fun AppSparkContent(
         horizontalArrangement = Arrangement.Center
     ) {
         AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 20.dp)
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = appLabel,
             color = Color.White.copy(alpha = alpha),

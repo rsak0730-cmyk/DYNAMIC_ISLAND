@@ -41,11 +41,12 @@ enum class IslandSlotType {
     NAVIGATION,
     BLUETOOTH,
     DATA_ALERT,
+    NOTIFICATION,
+    TRANSFER,
     FOCUS_TIMER,
     TIMER,
-    TRANSFER,
-    NOTIFICATION,
     MEDIA,
+    CHARGING,
     DEVICE_EVENT,
     APP_SPARK,
     FLIP_CLOCK,
@@ -75,7 +76,26 @@ data class MediaActivity(
     val albumArt: ImageBitmap? = null,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val updatedAtElapsedMs: Long = SystemClock.elapsedRealtime()
+) {
+    /** Computes live real-time playback fraction without fake static values */
+    fun liveProgressFraction(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Float? {
+        if (durationMs <= 0L) return null
+        val elapsedDelta = if (isPlaying) {
+            ((nowElapsedMs - updatedAtElapsedMs).coerceAtLeast(0L) * playbackSpeed).toLong()
+        } else {
+            0L
+        }
+        val currentPos = (positionMs + elapsedDelta).coerceIn(0L, durationMs)
+        return (currentPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+data class ChargingActivity(
+    val isCharging: Boolean = false,
+    val batteryPercent: Int = 0,
+    val isFastCharging: Boolean = false
 )
 
 data class CallActivity(
@@ -144,7 +164,10 @@ data class TransferActivity(
     val maxProgress: Int,
     val indeterminate: Boolean = false,
     val completed: Boolean = false
-)
+) {
+    val realFraction: Float?
+        get() = if (indeterminate || maxProgress <= 0) null else (progress.toFloat() / maxProgress.toFloat()).coerceIn(0f, 1f)
+}
 
 data class NotificationActionChip(
     val label: String,
@@ -197,7 +220,7 @@ data class IslandRuntimeState(
     val isFlipClockGlance: Boolean = false,
     val flipClockAtMs: Long = 0L,
     val isTorchOn: Boolean = false,
-    val swapPrimarySecondary: Boolean = false,
+    val promotedSlot: IslandSlotType? = null,
     val isSecondaryTucked: Boolean = false,
     val isRingerSilent: Boolean = false,
     val petJumpTick: Long = 0L,
@@ -208,6 +231,7 @@ data class IslandRuntimeState(
     val liveNetSpeedKbps: Int = 0,
     val gamerHud: GamerHudMetrics = GamerHudMetrics(),
     val dropZoneItems: List<String> = emptyList(),
+    val charging: ChargingActivity = ChargingActivity(),
     val media: MediaActivity? = null,
     val call: CallActivity = CallActivity(),
     val navigation: NavigationActivity? = null,
@@ -235,6 +259,9 @@ data class IslandRuntimeState(
             if (focusSession != null) add(IslandSlotType.FOCUS_TIMER)
             if (timer != null) add(IslandSlotType.TIMER)
             if (media != null && media.isPlaying) add(IslandSlotType.MEDIA)
+            if (charging.isCharging && IslandConfig.settings.value.alwaysShowChargingPill) {
+                add(IslandSlotType.CHARGING)
+            }
             if (deviceEvent != null) add(IslandSlotType.DEVICE_EVENT)
             if (appSpark != null) add(IslandSlotType.APP_SPARK)
             if (isFlipClockGlance) add(IslandSlotType.FLIP_CLOCK)
@@ -245,16 +272,21 @@ data class IslandRuntimeState(
         get() {
             val slots = activeSlots
             if (slots.isEmpty()) return null
-            return if (swapPrimarySecondary && slots.size >= 2) slots[1] else slots[0]
+            val promoted = promotedSlot
+            return if (promoted != null && promoted in slots) promoted else slots[0]
+        }
+
+    /** Up to 6 concurrent secondary activities rendered on the single horizontal line */
+    val secondarySlots: List<IslandSlotType>
+        get() {
+            if (isSecondaryTucked) return emptyList()
+            val slots = activeSlots
+            val primary = primarySlot ?: return emptyList()
+            return slots.filter { it != primary }.take(6)
         }
 
     val secondarySlot: IslandSlotType?
-        get() {
-            if (isSecondaryTucked) return null
-            val slots = activeSlots
-            if (slots.size < 2) return null
-            return if (swapPrimarySecondary) slots[0] else slots[1]
-        }
+        get() = secondarySlots.firstOrNull()
 
     val hasActiveContent: Boolean
         get() = activeSlots.isNotEmpty() || isExpanded || swipeHud != null
@@ -322,6 +354,32 @@ object IslandStateBus {
         _state.update { current ->
             if (current.appSpark?.triggeredAtMs == triggeredAtMs) current.copy(appSpark = null) else current
         }
+    }
+
+    fun updateCharging(isCharging: Boolean, batteryPercent: Int, isFastCharging: Boolean) {
+        _state.update {
+            it.copy(
+                charging = ChargingActivity(
+                    isCharging = isCharging,
+                    batteryPercent = batteryPercent.coerceIn(0, 100),
+                    isFastCharging = isFastCharging
+                )
+            )
+        }
+    }
+
+    fun promoteSlot(slot: IslandSlotType) {
+        _state.update {
+            it.copy(
+                promotedSlot = if (it.promotedSlot == slot) null else slot,
+                isExpanded = false
+            )
+        }
+    }
+
+    fun toggleSwapSlots() {
+        val nextSecondary = _state.value.secondarySlots.firstOrNull() ?: return
+        promoteSlot(nextSecondary)
     }
 
     fun showSwipeHud(isVolume: Boolean, fraction: Float) {
@@ -513,28 +571,24 @@ object IslandStateBus {
         }
     }
 
-    fun toggleSwapSlots() {
-        _state.update {
-            if (it.activeSlots.size >= 2) {
-                it.copy(swapPrimarySecondary = !it.swapPrimarySecondary)
-            } else {
-                it.copy(swapPrimarySecondary = false)
-            }
-        }
-    }
-
     fun setTorchState(on: Boolean) {
         _state.update { it.copy(isTorchOn = on) }
     }
 
     fun updateDetectedCutout(cutout: DetectedCutoutDp?) {
         _state.update { it.copy(detectedCutout = cutout) }
+        if (cutout != null && IslandConfig.settings.value.autoFitCameraCutout) {
+            IslandConfig.applyDetectedCutoutDp(
+                centerOffsetXDp = cutout.centerOffsetXDp,
+                widthDp = cutout.widthDp,
+                heightDp = cutout.heightDp
+            )
+        }
     }
 
     fun updateMedia(media: MediaActivity?) {
         _state.update {
-            val next = it.copy(media = media)
-            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false, isSecondaryTucked = false) else next
+            it.copy(media = media, isExpanded = false)
         }
     }
 
@@ -562,30 +616,24 @@ object IslandStateBus {
                     artist = "Playing audio",
                     isPlaying = true,
                     isInAppAudioOnly = true
-                )
+                ),
+                isExpanded = false
             )
         }
     }
 
     fun updateCall(call: CallActivity) {
         _state.update {
-            val next = it.copy(call = call, isSecondaryTucked = false)
-            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
+            it.copy(call = call, isSecondaryTucked = false, isExpanded = false)
         }
     }
 
     fun updateTimer(timer: TimerActivity?) {
-        _state.update {
-            val next = it.copy(timer = timer)
-            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
-        }
+        _state.update { it.copy(timer = timer) }
     }
 
     fun updateTransfer(transfer: TransferActivity?) {
-        _state.update {
-            val next = it.copy(transfer = transfer)
-            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
-        }
+        _state.update { it.copy(transfer = transfer) }
     }
 
     fun showNotification(banner: NotificationBanner) {
@@ -596,12 +644,7 @@ object IslandStateBus {
 
     fun dismissNotification(key: String? = null) {
         _state.update { current ->
-            if (key == null || current.notification?.key == key) {
-                val next = current.copy(notification = null)
-                if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
-            } else {
-                current
-            }
+            if (key == null || current.notification?.key == key) current.copy(notification = null) else current
         }
     }
 

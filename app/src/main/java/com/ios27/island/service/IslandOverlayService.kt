@@ -384,11 +384,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private fun executeConfiguredAction(action: IslandGestureAction) {
         when (action) {
             IslandGestureAction.EXTEND_HUB -> {
-                if (!IslandStateBus.state.value.hasActiveContent) {
-                    IslandStateBus.setManualExtended(true)
-                } else {
-                    IslandStateBus.setExpanded(!IslandStateBus.state.value.isExpanded)
-                }
+                val currentlyOpen = IslandStateBus.state.value.isExpanded
+                IslandStateBus.setManualExtended(!currentlyOpen)
             }
             IslandGestureAction.FLIP_CLOCK -> IslandStateBus.triggerFlipClockGlance()
             IslandGestureAction.TOGGLE_TORCH -> toggleTorch()
@@ -425,11 +422,6 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                 }
             }
             SwipeGestureMode.VOLUME_ONLY -> adjustVolume(am, deltaFraction)
-            SwipeGestureMode.BRIGHTNESS_ONLY -> adjustBrightness(am, deltaFraction)
-            SwipeGestureMode.SMART_VOL_BRIGHTNESS -> {
-                val isAudioActive = IslandStateBus.state.value.media?.isPlaying == true || am.isMusicActive
-                if (isAudioActive) adjustVolume(am, deltaFraction) else adjustBrightness(am, deltaFraction)
-            }
             SwipeGestureMode.NONE -> Unit
         }
     }
@@ -443,18 +435,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         if (targetVol != curVol) {
             am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
         }
-        IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
-    }
-
-    private fun adjustBrightness(am: AudioManager, deltaFraction: Float) {
-        if (Settings.System.canWrite(this)) {
-            val curBright = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
-            val nextBright = (curBright + (deltaFraction * 255f).roundToInt()).coerceIn(10, 255)
-            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, nextBright)
-            IslandStateBus.showSwipeHud(isVolume = false, fraction = nextBright / 255f)
-        } else {
-            adjustVolume(am, deltaFraction)
-        }
+        IslandStateBus.showVolumeHud(fraction = targetVol.toFloat() / maxVol)
     }
 
     private fun scrollActiveFeedToTop() {
@@ -588,7 +569,13 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     val hiddenByEnv = (st.isLandscape && !cfg.gamerHudInLandscape) ||
                         (cfg.autoHideInFullscreen && st.isFullscreenImmersive && !showGamerBadge)
                     val shouldHide = !cfg.enabled || hiddenByEnv
-                    val miniCount = if (!st.isExpanded) st.secondarySlots.size else 0
+                    val miniCount = st.activeMiniSlots.size
+
+                    val collarTotalW = if (cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED) {
+                        cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f)
+                    } else {
+                        cfg.cameraCollarWidthDp
+                    }
 
                     val targetWidthDp: Float
                     val targetHeightDp: Float
@@ -602,29 +589,18 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             targetWidthDp = 176f
                             targetHeightDp = 36f
                         }
-                        st.isExpanded -> {
+                        st.isExpanded || st.isBigActivityAutoExtended -> {
                             targetWidthDp = 356f
                             targetHeightDp = 216f
                         }
-                        st.hasActiveContent -> {
-                            val shrunkMainDp = when (miniCount) {
-                                0 -> cfg.compactPillWidthDp
-                                1 -> (cfg.compactPillWidthDp * 0.78f).coerceAtLeast(148f)
-                                2 -> (cfg.compactPillWidthDp * 0.64f).coerceAtLeast(124f)
-                                3 -> (cfg.compactPillWidthDp * 0.54f).coerceAtLeast(106f)
-                                else -> 92f
-                            }
-                            val miniClusterDp = miniCount * (32f + 4f)
-                            targetWidthDp = (shrunkMainDp + miniClusterDp + 24f).coerceAtMost(356f)
-                            targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 20f
-                        }
-                        cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 32f
-                            targetHeightDp = cfg.cameraCollarHeightDp + 14f
+                        st.isFlipClockGlance || st.swipeHud != null -> {
+                            targetWidthDp = cfg.compactPillWidthDp + 24f
+                            targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 16f
                         }
                         else -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + 32f
-                            targetHeightDp = cfg.cameraCollarHeightDp + 18f
+                            val miniClusterDp = if (miniCount > 0) (miniCount * 34f) * 2f else 0f
+                            targetWidthDp = (collarTotalW + miniClusterDp + 24f).coerceAtMost(360f)
+                            targetHeightDp = maxOf(cfg.cameraCollarHeightDp + 14f, 46f)
                         }
                     }
 

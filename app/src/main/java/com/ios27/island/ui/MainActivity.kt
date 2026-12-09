@@ -121,7 +121,6 @@ private fun IslandControlCenter() {
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibility by remember { mutableStateOf(isAccessibilityEnabled(context)) }
     var hasNotifListener by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var hasWriteSettings by remember { mutableStateOf(Settings.System.canWrite(context)) }
     var hasRuntimePerms by remember { mutableStateOf(areRuntimePermissionsGranted(context)) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -136,7 +135,6 @@ private fun IslandControlCenter() {
                 hasOverlay = Settings.canDrawOverlays(context)
                 hasAccessibility = isAccessibilityEnabled(context)
                 hasNotifListener = isNotificationListenerEnabled(context)
-                hasWriteSettings = Settings.System.canWrite(context)
                 hasRuntimePerms = areRuntimePermissionsGranted(context)
             }
         }
@@ -170,7 +168,7 @@ private fun IslandControlCenter() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Galaxy A14 5G • 1px RGB Border & 6-Mini Pill Loop",
+                    text = "Galaxy A14 5G • 1px RGB Border & 1s Activity Pop",
                     color = Color(0xFF38BDF8),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -183,15 +181,13 @@ private fun IslandControlCenter() {
             )
         }
 
-        // Live Main Screen Pill Showcase (Default Pill + Extended Pill)
         LiveMainScreenPillShowcase(
             onTriggerDefaultPill = {
                 IslandStateBus.setExpanded(false)
-                IslandStateBus.setManualExtended(true)
+                IslandStateBus.setManualExtended(false)
             },
             onTriggerExtendedPill = {
                 IslandStateBus.setManualExtended(true)
-                IslandStateBus.setExpanded(true)
             }
         )
 
@@ -235,7 +231,7 @@ private fun IslandControlCenter() {
             )
             ToggleOption(
                 title = "1px Circular RGB Shimmer Border",
-                subtitle = "Rotating 1px chroma glow border around the main pill",
+                subtitle = "Always-visible 1px chroma glow border around camera collar",
                 checked = settings.rgbCircularBorderEnabled,
                 onChecked = { v -> IslandConfig.update { it.copy(rgbCircularBorderEnabled = v) } }
             )
@@ -278,18 +274,6 @@ private fun IslandControlCenter() {
                 onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             )
             PermissionRow(
-                label = "Brightness Swipe Control (Write Settings)",
-                granted = hasWriteSettings,
-                onClick = {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                            Uri.parse("package:${context.packageName}")
-                        )
-                    )
-                }
-            )
-            PermissionRow(
                 label = "Calls, Beat Visualizer, Bluetooth & Steps",
                 granted = hasRuntimePerms,
                 onClick = {
@@ -311,8 +295,8 @@ private fun IslandControlCenter() {
             )
         }
 
-        // Section 3: Test Up To 6 Mini Pills on Single Line
-        GlassCard(title = "3. Test Fluid Detach & 6 Mini Pills") {
+        // Section 3: Test Up To 6 Mini Pills & 1s Big Activity Extended Pop
+        GlassCard(title = "3. Test Fluid Detach & 1s Activity Pop") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

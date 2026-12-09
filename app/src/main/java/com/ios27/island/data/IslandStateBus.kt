@@ -79,7 +79,6 @@ data class MediaActivity(
     val playbackSpeed: Float = 1.0f,
     val updatedAtElapsedMs: Long = SystemClock.elapsedRealtime()
 ) {
-    /** Computes live real-time playback fraction without fake static values */
     fun liveProgressFraction(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Float? {
         if (durationMs <= 0L) return null
         val elapsedDelta = if (isPlaying) {
@@ -114,7 +113,6 @@ data class NavigationActivity(
 )
 
 data class SwipeSliderHud(
-    val isVolume: Boolean,
     val fraction: Float,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
@@ -216,6 +214,9 @@ data class IslandRuntimeState(
     val isExpanded: Boolean = false,
     val isManualExtended: Boolean = false,
     val manualExtendedAtMs: Long = 0L,
+    /** Automatically pops out the extended pill for 1 second when a big activity starts */
+    val isBigActivityAutoExtended: Boolean = false,
+    val bigActivityTick: Long = 0L,
     val quickHubPage: QuickHubPage = QuickHubPage.ACTIONS,
     val isFlipClockGlance: Boolean = false,
     val flipClockAtMs: Long = 0L,
@@ -246,50 +247,37 @@ data class IslandRuntimeState(
     val appSpark: AppSparkEvent? = null,
     val deviceEvent: DeviceActivityEvent? = null
 ) {
-    val activeSlots: List<IslandSlotType>
-        get() = buildList {
-            if (call.phase != CallPhase.NONE) add(IslandSlotType.CALL)
-            if (otp != null) add(IslandSlotType.OTP)
-            if (privacy != null && (privacy.cameraActive || privacy.micActive)) add(IslandSlotType.PRIVACY)
-            if (navigation != null) add(IslandSlotType.NAVIGATION)
-            if (bluetooth != null) add(IslandSlotType.BLUETOOTH)
-            if (dataAlert != null) add(IslandSlotType.DATA_ALERT)
-            if (notification != null) add(IslandSlotType.NOTIFICATION)
-            if (transfer != null) add(IslandSlotType.TRANSFER)
-            if (focusSession != null) add(IslandSlotType.FOCUS_TIMER)
-            if (timer != null) add(IslandSlotType.TIMER)
-            if (media != null && media.isPlaying) add(IslandSlotType.MEDIA)
-            if (charging.isCharging && IslandConfig.settings.value.alwaysShowChargingPill) {
-                add(IslandSlotType.CHARGING)
-            }
-            if (deviceEvent != null) add(IslandSlotType.DEVICE_EVENT)
-            if (appSpark != null) add(IslandSlotType.APP_SPARK)
-            if (isFlipClockGlance) add(IslandSlotType.FLIP_CLOCK)
-            if (isEmpty() && (isManualExtended || isExpanded || swipeHud != null)) add(IslandSlotType.MANUAL_HUB)
+    val activeMiniSlots: List<IslandSlotType>
+        get() {
+            if (isSecondaryTucked) return emptyList()
+            return buildList {
+                if (call.phase != CallPhase.NONE) add(IslandSlotType.CALL)
+                if (otp != null) add(IslandSlotType.OTP)
+                if (privacy != null && (privacy.cameraActive || privacy.micActive)) add(IslandSlotType.PRIVACY)
+                if (navigation != null) add(IslandSlotType.NAVIGATION)
+                if (bluetooth != null) add(IslandSlotType.BLUETOOTH)
+                if (dataAlert != null) add(IslandSlotType.DATA_ALERT)
+                if (notification != null) add(IslandSlotType.NOTIFICATION)
+                if (transfer != null) add(IslandSlotType.TRANSFER)
+                if (focusSession != null) add(IslandSlotType.FOCUS_TIMER)
+                if (timer != null) add(IslandSlotType.TIMER)
+                if (media != null && media.isPlaying) add(IslandSlotType.MEDIA)
+                if (charging.isCharging && IslandConfig.settings.value.alwaysShowChargingPill) {
+                    add(IslandSlotType.CHARGING)
+                }
+                if (deviceEvent != null) add(IslandSlotType.DEVICE_EVENT)
+                if (appSpark != null) add(IslandSlotType.APP_SPARK)
+            }.take(6)
         }
 
     val primarySlot: IslandSlotType?
-        get() {
-            val slots = activeSlots
-            if (slots.isEmpty()) return null
-            val promoted = promotedSlot
-            return if (promoted != null && promoted in slots) promoted else slots[0]
-        }
+        get() = promotedSlot ?: activeMiniSlots.firstOrNull()
 
-    /** Up to 6 concurrent secondary activities rendered on the single horizontal line */
-    val secondarySlots: List<IslandSlotType>
-        get() {
-            if (isSecondaryTucked) return emptyList()
-            val slots = activeSlots
-            val primary = primarySlot ?: return emptyList()
-            return slots.filter { it != primary }.take(6)
-        }
-
-    val secondarySlot: IslandSlotType?
-        get() = secondarySlots.firstOrNull()
+    val isExtendedShown: Boolean
+        get() = isExpanded || isManualExtended || isBigActivityAutoExtended || isFlipClockGlance || swipeHud != null
 
     val hasActiveContent: Boolean
-        get() = activeSlots.isNotEmpty() || isExpanded || swipeHud != null
+        get() = activeMiniSlots.isNotEmpty() || isExtendedShown
 
     val activePackageName: String
         get() = packageForSlot(primarySlot) ?: foregroundPackage
@@ -345,7 +333,8 @@ object IslandStateBus {
         _state.update {
             it.copy(
                 foregroundPackage = pkg,
-                appSpark = spark
+                appSpark = spark,
+                isSecondaryTucked = false
             )
         }
     }
@@ -356,14 +345,29 @@ object IslandStateBus {
         }
     }
 
+    fun dismissBigActivityAutoExtend(tick: Long) {
+        _state.update { current ->
+            if (current.bigActivityTick == tick) {
+                current.copy(isBigActivityAutoExtended = false)
+            } else {
+                current
+            }
+        }
+    }
+
     fun updateCharging(isCharging: Boolean, batteryPercent: Int, isFastCharging: Boolean) {
+        val wasCharging = _state.value.charging.isCharging
+        val nowMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 charging = ChargingActivity(
                     isCharging = isCharging,
                     batteryPercent = batteryPercent.coerceIn(0, 100),
                     isFastCharging = isFastCharging
-                )
+                ),
+                isBigActivityAutoExtended = if (isCharging && !wasCharging) true else it.isBigActivityAutoExtended,
+                bigActivityTick = if (isCharging && !wasCharging) nowMs else it.bigActivityTick,
+                promotedSlot = if (isCharging && !wasCharging) IslandSlotType.CHARGING else it.promotedSlot
             )
         }
     }
@@ -371,24 +375,18 @@ object IslandStateBus {
     fun promoteSlot(slot: IslandSlotType) {
         _state.update {
             it.copy(
-                promotedSlot = if (it.promotedSlot == slot) null else slot,
-                isExpanded = false
+                promotedSlot = slot,
+                isExpanded = true,
+                isManualExtended = true,
+                isBigActivityAutoExtended = false
             )
         }
     }
 
-    fun toggleSwapSlots() {
-        val nextSecondary = _state.value.secondarySlots.firstOrNull() ?: return
-        promoteSlot(nextSecondary)
-    }
-
-    fun showSwipeHud(isVolume: Boolean, fraction: Float) {
+    fun showVolumeHud(fraction: Float) {
         _state.update {
             it.copy(
-                swipeHud = SwipeSliderHud(
-                    isVolume = isVolume,
-                    fraction = fraction.coerceIn(0f, 1f)
-                )
+                swipeHud = SwipeSliderHud(fraction = fraction.coerceIn(0f, 1f))
             )
         }
     }
@@ -408,7 +406,16 @@ object IslandStateBus {
     }
 
     fun triggerOtp(otp: OtpActivity) {
-        _state.update { it.copy(otp = otp, isSecondaryTucked = false) }
+        val nowMs = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                otp = otp,
+                promotedSlot = IslandSlotType.OTP,
+                isBigActivityAutoExtended = true,
+                bigActivityTick = nowMs,
+                isSecondaryTucked = false
+            )
+        }
     }
 
     fun clearOtp(detectedAtMs: Long? = null) {
@@ -422,9 +429,13 @@ object IslandStateBus {
     }
 
     fun triggerBluetoothConnected(deviceName: String, batteryPercent: Int) {
+        val nowMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 bluetooth = BluetoothDeviceActivity(deviceName = deviceName, batteryPercent = batteryPercent),
+                promotedSlot = IslandSlotType.BLUETOOTH,
+                isBigActivityAutoExtended = true,
+                bigActivityTick = nowMs,
                 isSecondaryTucked = false
             )
         }
@@ -442,19 +453,31 @@ object IslandStateBus {
             return
         }
         val pkg = _state.value.foregroundPackage
+        val nowMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 privacy = PrivacyRadarActivity(
                     cameraActive = cameraActive,
                     micActive = micActive,
                     packageName = pkg
-                )
+                ),
+                promotedSlot = IslandSlotType.PRIVACY,
+                isBigActivityAutoExtended = true,
+                bigActivityTick = nowMs
             )
         }
     }
 
     fun updateDataAlert(alert: DataBurnActivity?) {
-        _state.update { it.copy(dataAlert = alert) }
+        val nowMs = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                dataAlert = alert,
+                promotedSlot = if (alert != null) IslandSlotType.DATA_ALERT else it.promotedSlot,
+                isBigActivityAutoExtended = if (alert != null) true else it.isBigActivityAutoExtended,
+                bigActivityTick = if (alert != null) nowMs else it.bigActivityTick
+            )
+        }
     }
 
     fun startFocusSession(minutes: Int) {
@@ -463,7 +486,8 @@ object IslandStateBus {
             it.copy(
                 focusSession = FocusSessionActivity(endEpochMs = endMs, totalMinutes = minutes),
                 isManualExtended = false,
-                isExpanded = false
+                isExpanded = false,
+                isBigActivityAutoExtended = false
             )
         }
     }
@@ -541,13 +565,17 @@ object IslandStateBus {
     }
 
     fun triggerDeviceEvent(title: String, subtitle: String, accentColor: Color) {
+        val nowMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 deviceEvent = DeviceActivityEvent(
                     title = title,
                     subtitle = subtitle,
                     accentColor = accentColor
-                )
+                ),
+                promotedSlot = IslandSlotType.DEVICE_EVENT,
+                isBigActivityAutoExtended = true,
+                bigActivityTick = nowMs
             )
         }
     }
@@ -564,7 +592,9 @@ object IslandStateBus {
                 isManualExtended = extended,
                 manualExtendedAtMs = if (extended) System.currentTimeMillis() else 0L,
                 quickHubPage = if (extended) QuickHubPage.ACTIONS else it.quickHubPage,
-                isExpanded = if (!extended) false else it.isExpanded,
+                isExpanded = extended,
+                isBigActivityAutoExtended = false,
+                promotedSlot = if (!extended) null else it.promotedSlot,
                 isSecondaryTucked = false,
                 petJumpTick = if (extended) System.currentTimeMillis() else it.petJumpTick
             )
@@ -587,9 +617,7 @@ object IslandStateBus {
     }
 
     fun updateMedia(media: MediaActivity?) {
-        _state.update {
-            it.copy(media = media, isExpanded = false)
-        }
+        _state.update { it.copy(media = media) }
     }
 
     fun updateInAppAudioActive(context: Context, activePackage: String?, isPlaying: Boolean) {
@@ -616,15 +644,22 @@ object IslandStateBus {
                     artist = "Playing audio",
                     isPlaying = true,
                     isInAppAudioOnly = true
-                ),
-                isExpanded = false
+                )
             )
         }
     }
 
     fun updateCall(call: CallActivity) {
+        val nowMs = System.currentTimeMillis()
+        val isBigCall = call.phase != CallPhase.NONE
         _state.update {
-            it.copy(call = call, isSecondaryTucked = false, isExpanded = false)
+            it.copy(
+                call = call,
+                promotedSlot = if (isBigCall) IslandSlotType.CALL else it.promotedSlot,
+                isBigActivityAutoExtended = isBigCall,
+                bigActivityTick = if (isBigCall) nowMs else it.bigActivityTick,
+                isSecondaryTucked = false
+            )
         }
     }
 
@@ -639,7 +674,16 @@ object IslandStateBus {
     fun showNotification(banner: NotificationBanner) {
         if (banner.packageName in IslandConfig.settings.value.mutedPackages) return
         if (_state.value.isLandscape && _state.value.gamerHud.dndShieldActive) return
-        _state.update { it.copy(notification = banner, isSecondaryTucked = false) }
+        val nowMs = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                notification = banner,
+                promotedSlot = IslandSlotType.NOTIFICATION,
+                isBigActivityAutoExtended = true,
+                bigActivityTick = nowMs,
+                isSecondaryTucked = false
+            )
+        }
     }
 
     fun dismissNotification(key: String? = null) {
@@ -652,7 +696,9 @@ object IslandStateBus {
         _state.update {
             it.copy(
                 isExpanded = expanded,
-                isManualExtended = if (!expanded) false else it.isManualExtended
+                isManualExtended = expanded,
+                isBigActivityAutoExtended = false,
+                promotedSlot = if (!expanded) null else it.promotedSlot
             )
         }
     }
@@ -663,7 +709,8 @@ object IslandStateBus {
                 isLandscape = isLandscape,
                 isFullscreenImmersive = isFullscreen,
                 isExpanded = if (isLandscape || isFullscreen) false else it.isExpanded,
-                isManualExtended = if (isLandscape || isFullscreen) false else it.isManualExtended
+                isManualExtended = if (isLandscape || isFullscreen) false else it.isManualExtended,
+                isBigActivityAutoExtended = if (isLandscape || isFullscreen) false else it.isBigActivityAutoExtended
             )
         }
     }

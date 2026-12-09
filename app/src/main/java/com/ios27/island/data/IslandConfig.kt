@@ -59,15 +59,13 @@ enum class IslandGestureAction(val key: String, val label: String) {
 }
 
 enum class SwipeGestureMode(val key: String, val label: String) {
-    SMART_VOL_BRIGHTNESS("smart_vol_brt", "Auto Vol / Brightness"),
     VOLUME_ONLY("volume_only", "Media Volume"),
-    BRIGHTNESS_ONLY("brightness_only", "Screen Brightness"),
     MEDIA_TRACK("media_track", "Next / Prev Track"),
     NONE("none", "Disabled");
 
     companion object {
         fun fromKey(key: String?): SwipeGestureMode =
-            entries.firstOrNull { it.key == key } ?: SMART_VOL_BRIGHTNESS
+            entries.firstOrNull { it.key == key } ?: VOLUME_ONLY
     }
 }
 
@@ -89,7 +87,7 @@ data class IslandSettings(
     val singleTapAction: IslandGestureAction = IslandGestureAction.EXTEND_HUB,
     val doubleTapAction: IslandGestureAction = IslandGestureAction.FLIP_CLOCK,
     val longPressAction: IslandGestureAction = IslandGestureAction.TOGGLE_TORCH,
-    val swipeGestureMode: SwipeGestureMode = SwipeGestureMode.SMART_VOL_BRIGHTNESS,
+    val swipeGestureMode: SwipeGestureMode = SwipeGestureMode.VOLUME_ONLY,
     // Main Pill RGB 1px Shimmer Border & Mini Pill Loop
     val rgbCircularBorderEnabled: Boolean = true,
     val miniPillPulseLoopEnabled: Boolean = true,
@@ -128,7 +126,7 @@ data class IslandSettings(
 )
 
 object IslandConfig {
-    private const val PREFS_NAME = "ios27_island_a14_v6"
+    private const val PREFS_NAME = "ios27_island_a14_v7"
 
     private const val KEY_ENABLED = "enabled"
     private const val KEY_AUTO_FIT_CUTOUT = "auto_fit_cutout"

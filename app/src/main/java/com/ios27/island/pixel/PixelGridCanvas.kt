@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,16 +39,19 @@ fun PixelGridCanvas(
     amplitude: Float = 0.55f,
     tilt: Float = 0f,
     sprite: List<String>? = null,
+    animate: Boolean = true,
     columns: Int = 32,
     rows: Int = 8
 ) {
-    val transition = rememberInfiniteTransition(label = "pixelMatrix")
-    val phase = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing), RepeatMode.Restart),
-        label = "pixelPhase"
-    )
+    val phase: State<Float> = if (animate) {
+        val transition = rememberInfiniteTransition(label = "pixelMatrix")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing), RepeatMode.Restart),
+            label = "pixelPhase"
+        )
+    } else remember { mutableFloatStateOf(0f) }
     Canvas(
         modifier = modifier.fillMaxSize().clip(RoundedCornerShape(50))
     ) {

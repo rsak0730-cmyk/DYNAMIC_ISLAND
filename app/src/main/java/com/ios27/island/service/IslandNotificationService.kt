@@ -234,6 +234,7 @@ class IslandNotificationService : NotificationListenerService() {
         if (!cfg.enableNotificationsModule) return
         val isCall = notif.category == Notification.CATEGORY_CALL
         if (isOngoing && !isCall) return
+        if (cfg.quietHoursEnabled && !isCall && isInQuietHours()) return
 
         val actions = notif.actions.orEmpty()
         val parsedCall = if (isCall) CallNotificationParser.parse(
@@ -269,6 +270,11 @@ class IslandNotificationService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn?.key?.let { IslandStateBus.removeActivity(it) }
+    }
+
+    private fun isInQuietHours(): Boolean {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return hour >= 22 || hour < 7
     }
 
     private fun deliveryProvider(pkg: String): String? = when {

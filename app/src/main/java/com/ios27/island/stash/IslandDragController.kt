@@ -2,6 +2,8 @@ package com.ios27.island.stash
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.content.Intent
+import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.View.DRAG_FLAG_GLOBAL
@@ -62,6 +64,7 @@ class IslandDragController(
             onPreview(null)
             val clip = event.clipData ?: return false
             scope.launch(Dispatchers.IO) {
+                val savedItems = mutableListOf<StashedItem>()
                 for (index in 0 until clip.itemCount) {
                     val item = clip.getItemAt(index)
                     val uri = item.uri ?: item.intent?.data
@@ -69,15 +72,39 @@ class IslandDragController(
                         when {
                             uri != null -> repository.stashUri(uri)
                             !item.coerceToText(view.context).isNullOrBlank() -> repository.stashText(item.coerceToText(view.context).toString())
-                            else -> Unit
+                            else -> null
                         }
-                    }
+                    }.getOrNull()?.let(savedItems::add)
                 }
+                val files = savedItems.filter { it.contentUri != null }
+                if (files.isNotEmpty()) launchChooser(view, files)
             }
             true
         }
         else -> false
         }
+    }
+
+    private fun launchChooser(view: View, items: List<StashedItem>) {
+        val context = view.context
+        val uris = items.mapNotNull { it.contentUri?.let(Uri::parse) }
+        val mime = items.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+        val shareIntent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                clipData = ClipData.newUri(context.contentResolver, items.first().displayName, uris.first())
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                clipData = ClipData.newUri(context.contentResolver, "Shared items", uris.first()).also { data ->
+                    uris.drop(1).forEach { data.addItem(ClipData.Item(it)) }
+                }
+            }
+        }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     fun startDragOut(itemId: String): Boolean {

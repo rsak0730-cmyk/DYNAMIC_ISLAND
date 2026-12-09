@@ -3,6 +3,7 @@ package com.ios27.island.ui.island
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -122,6 +123,7 @@ fun DynamicIslandOverlay() {
     val cfg by IslandConfigStore.config.collectAsState()
     val ui by IslandStateBus.state.collectAsState()
     val context = LocalContext.current.applicationContext
+    val batterySaverOn = cfg.respectSystemBatterySaver && context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
     val pixelRepository = remember(context) { PixelThemeRepository(context) }
     val pixelConfig by pixelRepository.config.collectAsState(initial = com.ios27.island.pixel.PixelThemeConfig())
     val stashRepository = remember(context) { IslandStashRepository.get(context) }
@@ -141,12 +143,35 @@ fun DynamicIslandOverlay() {
     val secondary = ui.secondaryActivity
     val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
     val pixelEffect = if (pixelConfig.autoAdaptive) when {
-        ui.deviceTelemetry.isCharging -> PixelAnimationKind.CHARGE_FILL
         ui.isReceivingDrop -> PixelAnimationKind.MATRIX_RAIN
+        ui.deviceTelemetry.isCharging -> PixelAnimationKind.CHARGE_FILL
+        primary is LiveActivityItem.NotificationBanner && primary.isCall && !primary.callOngoing -> PixelAnimationKind.HEARTBEAT
+        primary is LiveActivityItem.NotificationBanner && primary.isCall -> PixelAnimationKind.ECG
         ui.deviceTelemetry.musicActive || ui.activities.any { it is LiveActivityItem.Media && it.isPlaying } -> PixelAnimationKind.EQUALIZER
         primary is LiveActivityItem.ProgressTask -> PixelAnimationKind.DITHER
+        primary is LiveActivityItem.DeliveryTracker -> PixelAnimationKind.NAVIGATION
+        primary is LiveActivityItem.OtpCode -> PixelAnimationKind.ENCRYPTION_LOCK
+        primary is LiveActivityItem.SportsScore -> PixelAnimationKind.STADIUM_WAVE
+        primary is LiveActivityItem.NotificationBanner -> PixelAnimationKind.MORSE
+        primary is LiveActivityItem.SystemAlert -> PixelAnimationKind.SONAR
         else -> PixelAnimationKind.WAVEFORM
     } else pixelConfig.animation
+    val pixelIsQuietIdle = ui.mode == IslandMode.IDLE && ui.activities.isEmpty() && !ui.deviceTelemetry.isCharging && !ui.deviceTelemetry.musicActive && !ui.isReceivingDrop
+    val animationsEnabled = !cfg.reducedMotion && !batterySaverOn && !pixelIsQuietIdle
+    val mascotActivity = when {
+        ui.isReceivingDrop -> MascotActivity.DRAG
+        ui.deviceTelemetry.isCharging -> MascotActivity.CHARGING
+        ui.deviceTelemetry.musicActive || primary is LiveActivityItem.Media && primary.isPlaying -> MascotActivity.MUSIC
+        primary is LiveActivityItem.NotificationBanner && primary.isCall && !primary.callOngoing -> MascotActivity.INCOMING_CALL
+        primary is LiveActivityItem.NotificationBanner && primary.isCall -> MascotActivity.ONGOING_CALL
+        primary is LiveActivityItem.DeliveryTracker -> MascotActivity.DELIVERY
+        primary is LiveActivityItem.NotificationBanner && listOf(primary.title, primary.message).any { text ->
+            listOf("weather", "rain", "sunny", "snow", "storm").any { it in text.lowercase() }
+        } -> MascotActivity.WEATHER
+        primary is LiveActivityItem.NotificationBanner -> MascotActivity.NOTIFICATION
+        else -> MascotActivity.IDLE
+    }
+    val showMascot = mascotActivity != MascotActivity.IDLE || stashExpanded || ui.mode == IslandMode.EXPANDED
 
     val targetWidth = if (stashExpanded && ui.mode == IslandMode.IDLE) cfg.expandedWidth.dp else if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
         IslandMode.IDLE -> cfg.idleWidth.dp
@@ -176,7 +201,7 @@ fun DynamicIslandOverlay() {
     }
 
     val animWidth by animateDpAsState(targetWidth, springSpecDp, label = "islandWidth")
-    val animHeight by animateDpAsState(targetHeight, springSpecDp, label = "islandHeight")
+    val animHeight by animateDpAsState(targetHeight + if (cfg.largeTouchTargets) 8.dp else 0.dp, springSpecDp, label = "islandHeight")
     val animCorner by animateDpAsState(targetCorner, springSpecDp, label = "islandCorner")
 
     val accentColor = remember(primary, cfg.accentColorHex, ui.deviceTelemetry.rimColorHex) {
@@ -233,6 +258,7 @@ fun DynamicIslandOverlay() {
                     )
                     .then(
                         when {
+                            cfg.highContrastControls -> Modifier.border(1.5.dp, Color.White, shape)
                             cfg.themeStyle == IslandThemeStyle.PITCH_BLACK -> Modifier.border(1.dp, Color.White.copy(alpha = 0.92f), shape)
                             pixelConfig.displayMode == PixelDisplayMode.FULL_PIXEL -> Modifier.border(1.dp, accentColor.copy(alpha = 0.74f), shape)
                             else -> Modifier.border(1.25.dp, liquidRimBrush(cfg, accentColor, shimmerShift), shape)
@@ -316,7 +342,7 @@ fun DynamicIslandOverlay() {
                 if (pixelConfig.displayMode != PixelDisplayMode.GLASS) {
                     PixelGridCanvas(
                         modifier = Modifier.fillMaxSize().clip(shape).graphicsLayer {
-                            alpha = if (pixelConfig.displayMode == PixelDisplayMode.HYBRID) 0.48f else 0.92f
+                            alpha = if (pixelIsQuietIdle) 0.22f else if (pixelConfig.displayMode == PixelDisplayMode.HYBRID) 0.48f else 0.92f
                         },
                         color = accentColor,
                         cellSize = pixelConfig.cellSizeDp.dp,
@@ -325,6 +351,7 @@ fun DynamicIslandOverlay() {
                         progress = if (ui.deviceTelemetry.isCharging) ui.deviceTelemetry.batteryPercent / 100f else 0.52f,
                         amplitude = if (ui.deviceTelemetry.musicActive || ui.activities.any { it is LiveActivityItem.Media && it.isPlaying }) 0.82f else 0.48f,
                         tilt = ui.deviceTelemetry.tiltX,
+                        animate = animationsEnabled,
                         columns = 34,
                         rows = 8
                     )
@@ -369,6 +396,15 @@ fun DynamicIslandOverlay() {
                             onCollapse = { IslandStateBus.setMode(IslandMode.COMPACT) }
                         )
                     }
+                }
+
+                this@Row.AnimatedVisibility(
+                    visible = showMascot,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.62f, animationSpec = tween(220)),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.7f, animationSpec = tween(140))
+                ) {
+                    IslandMascot(accent = accentColor, activity = mascotActivity, size = if (ui.mode == IslandMode.EXPANDED) 44.dp else 36.dp, animate = animationsEnabled)
                 }
 
                 this@Row.AnimatedVisibility(

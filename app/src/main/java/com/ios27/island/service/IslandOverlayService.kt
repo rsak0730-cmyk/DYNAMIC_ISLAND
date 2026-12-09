@@ -11,12 +11,19 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
-import android.hardware.camera2.CameraManager
+import com.ios27.island.IslandApplication
+import com.ios27.island.hardware.SystemTorchMonitor
+import com.ios27.island.stash.IslandDragController
+import com.ios27.island.stash.IslandStashRepository
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -38,7 +45,7 @@ import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.LiveActivityItem
-import com.ios27.island.data.QuickAppShortcut
+import com.ios27.island.data.ForegroundAppInfo
 import com.ios27.island.ui.island.DynamicIslandOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,11 +59,26 @@ class IslandOverlayService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
     private var overlayView: ComposeView? = null
+    private var overlayAttached = false
+    private var serviceConnected = false
+    private var dragController: IslandDragController? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val lifecycleOwner = OverlayLifecycleOwner()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var torchEnabled = false
+    private var torchMonitor: SystemTorchMonitor? = null
+    private var torchStateJob: kotlinx.coroutines.Job? = null
     private var lastChargingState: Boolean? = null
+    @Volatile private var lastForegroundPackage: String? = null
+    private var foregroundIconJob: kotlinx.coroutines.Job? = null
+    private var audioManager: AudioManager? = null
+    private lateinit var telemetryMonitor: DeviceTelemetryMonitor
+    private var telemetryJob: kotlinx.coroutines.Job? = null
+
+    private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            publishAudioFallback(configs.isNotEmpty())
+        }
+    }
 
     private val bankingPackages = setOf(
         "com.google.android.apps.nbu.paisa.user", // Google Pay
@@ -82,6 +104,7 @@ class IslandOverlayService : AccessibilityService() {
                     val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
 
                     if (lastChargingState != null && isCharging != lastChargingState && isCharging) {
+                        if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnCharging) playIslandSound()
                         IslandStateBus.upsertActivity(
                             LiveActivityItem.SystemAlert(
                                 id = "sys_battery",
@@ -90,7 +113,20 @@ class IslandOverlayService : AccessibilityService() {
                                 detail = "$pct%",
                                 percent = pct,
                                 accentHex = 0xFF34D399,
-                                expiresAt = System.currentTimeMillis() + 3800L
+                                expiresAt = temporaryExpiry(cfg, 3800L)
+                            )
+                        )
+                    } else if (lastChargingState == true && !isCharging) {
+                        if (IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnCharging) playIslandSound()
+                        IslandStateBus.upsertActivity(
+                            LiveActivityItem.SystemAlert(
+                                id = "sys_battery",
+                                category = "battery",
+                                title = "Charger Disconnected",
+                                detail = "$pct% battery",
+                                percent = pct,
+                                accentHex = 0xFF60A5FA,
+                                expiresAt = temporaryExpiry(cfg, 2600L)
                             )
                         )
                     } else if (!isCharging && pct in 1..15 && lastChargingState == null) {
@@ -102,7 +138,7 @@ class IslandOverlayService : AccessibilityService() {
                                 detail = "$pct% remaining",
                                 percent = pct,
                                 accentHex = 0xFFFB7185,
-                                expiresAt = System.currentTimeMillis() + 4000L
+                                expiresAt = temporaryExpiry(cfg, 4000L)
                             )
                         )
                     }
@@ -123,7 +159,7 @@ class IslandOverlayService : AccessibilityService() {
                             title = deviceName,
                             detail = "Connected",
                             accentHex = 0xFF60A5FA,
-                            expiresAt = System.currentTimeMillis() + 3600L
+                            expiresAt = temporaryExpiry(cfg, 3600L)
                         )
                     )
                 }
@@ -143,7 +179,7 @@ class IslandOverlayService : AccessibilityService() {
                             title = title,
                             detail = "Sound Profile",
                             accentHex = color,
-                            expiresAt = System.currentTimeMillis() + 2600L
+                            expiresAt = temporaryExpiry(cfg, 2600L)
                         )
                     )
                 }
@@ -153,69 +189,130 @@ class IslandOverlayService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        IslandConfigStore.init(applicationContext)
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (serviceConnected) {
+            attachOverlayWindow()
+            return
+        }
+        try {
+            IslandConfigStore.init(applicationContext)
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            lifecycleOwner.onCreate()
+            lifecycleOwner.onResume()
+            wireActionCallbacks()
+            serviceConnected = true
 
-        lifecycleOwner.onCreate()
-        lifecycleOwner.onResume()
-
-        wireActionCallbacks()
-        loadQuickLauncherApps()
-        registerSystemReceivers()
-        attachOverlayWindow()
-        observeConfigAndTimers()
+            // Attach the core pill before optional sensors and receivers. Optional permission or
+            // hardware failures must not prevent the accessibility overlay from appearing.
+            attachOverlayWindow()
+            runCatching {
+                torchMonitor = SystemTorchMonitor(applicationContext)
+                torchStateJob = serviceScope.launch {
+                    torchMonitor?.enabled?.collect { IslandStateBus.setTorchState(it) }
+                }
+            }.onFailure { Log.w(TAG, "Torch monitor unavailable", it) }
+            runCatching {
+                telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
+                telemetryMonitor.start()
+                telemetryJob = serviceScope.launch {
+                    telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
+                }
+            }.onFailure { Log.w(TAG, "Device telemetry unavailable", it) }
+            runCatching { registerSystemReceivers() }
+                .onFailure { Log.w(TAG, "System event receiver unavailable", it) }
+            runCatching { startPlaybackObserver() }
+                .onFailure { Log.w(TAG, "Playback observer unavailable", it) }
+            observeConfigAndTimers()
+        } catch (error: Exception) {
+            serviceConnected = false
+            IslandApplication.recordFailure(applicationContext, "accessibility-service-init", error)
+            Log.e(TAG, "Unable to initialize Dynamic Island accessibility service", error)
+        }
     }
 
     private fun attachOverlayWindow() {
-        val density = resources.displayMetrics.density
-        val cfg = IslandConfigStore.config.value
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = (cfg.offsetX * density).toInt()
-            y = (cfg.offsetY * density).toInt()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+        if (overlayAttached || overlayView?.isAttachedToWindow == true) {
+            overlayAttached = true
+            return
         }
-        layoutParams = params
-
-        val view = ComposeView(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            setViewTreeLifecycleOwner(lifecycleOwner)
-            setViewTreeViewModelStoreOwner(lifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setContent {
-                DynamicIslandOverlay()
+        var candidate: ComposeView? = null
+        try {
+            val density = resources.displayMetrics.density
+            val cfg = IslandConfigStore.config.value
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = (cfg.offsetX * density).toInt()
+                y = (cfg.offsetY * density).toInt()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
+            val view = ComposeView(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                clipChildren = false
+                clipToPadding = false
+                setViewTreeLifecycleOwner(lifecycleOwner)
+                setViewTreeViewModelStoreOwner(lifecycleOwner)
+                setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+                setContent { DynamicIslandOverlay() }
+            }
+            candidate = view
+            val controller = IslandDragController(IslandStashRepository.get(applicationContext), serviceScope)
+            controller.attach(view)
+            windowManager.addView(view, params)
+            layoutParams = params
+            dragController = controller
+            overlayView = view
+            IslandStateBus.onStartStashDrag = { id -> controller.startDragOut(id) }
+            overlayAttached = true
+        } catch (error: Exception) {
+            candidate?.let { view ->
+                if (view.isAttachedToWindow) runCatching { windowManager.removeView(view) }
+                runCatching { view.disposeComposition() }
+            }
+            overlayAttached = false
+            overlayView = null
+            IslandStateBus.onStartStashDrag = null
+            dragController = null
+            IslandApplication.recordFailure(applicationContext, "accessibility-overlay-attach", error)
+            Log.e(TAG, "Unable to attach Dynamic Island accessibility overlay; check that the accessibility service is enabled", error)
         }
-
-        overlayView = view
-        runCatching { windowManager.addView(view, params) }
     }
 
     private fun observeConfigAndTimers() {
         serviceScope.launch {
             IslandConfigStore.config.collect { cfg ->
                 updateWindowPosition(cfg)
+                if (!cfg.enableForegroundAppIndicator) {
+                    IslandStateBus.setForegroundApp(null)
+                    lastForegroundPackage = null
+                }
+                if (!cfg.enableMediaModule) IslandStateBus.removeActivity("media_fallback")
+                else if (audioManager != null) publishAudioFallback(isMusicPlaybackActive())
             }
         }
         serviceScope.launch {
             while (isActive) {
                 IslandStateBus.pruneExpiredAlerts()
-                delay(500L)
+                val cfg = IslandConfigStore.config.value
+                val state = IslandStateBus.state.value
+                if (state.mode == IslandMode.EXPANDED && cfg.autoCollapseSeconds > 0f &&
+                    state.expandedAtMillis > 0L &&
+                    SystemClock.elapsedRealtime() - state.expandedAtMillis >= (cfg.autoCollapseSeconds * 1000).toLong()
+                ) {
+                    IslandStateBus.setMode(IslandMode.COMPACT)
+                }
+                delay(250L)
             }
         }
     }
@@ -230,6 +327,12 @@ class IslandOverlayService : AccessibilityService() {
     }
 
     private fun wireActionCallbacks() {
+        IslandStateBus.onIslandModeChanged = { oldMode, newMode ->
+            val cfg = IslandConfigStore.config.value
+            val opened = newMode == IslandMode.EXPANDED && oldMode != IslandMode.EXPANDED
+            val closed = oldMode == IslandMode.EXPANDED && newMode != IslandMode.EXPANDED
+            if (cfg.soundEffectsEnabled && cfg.soundOnOpenClose && (opened || closed)) playIslandSound()
+        }
         IslandStateBus.onExecuteGesture = { action ->
             when (action) {
                 IslandGestureAction.EXPAND_ISLAND -> {
@@ -238,13 +341,11 @@ class IslandOverlayService : AccessibilityService() {
                         if (cur.mode == IslandMode.EXPANDED) IslandMode.COMPACT else IslandMode.EXPANDED
                     )
                 }
-                IslandGestureAction.OPEN_APP -> openActiveActivityApp()
-                IslandGestureAction.QUICK_LAUNCHER -> {
+                IslandGestureAction.COLLAPSE_ISLAND -> {
                     val cur = IslandStateBus.state.value
-                    IslandStateBus.setMode(
-                        if (cur.mode == IslandMode.QUICK_LAUNCHER) IslandMode.COMPACT else IslandMode.QUICK_LAUNCHER
-                    )
+                    IslandStateBus.setMode(if (cur.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
                 }
+                IslandGestureAction.OPEN_APP -> openActiveActivityApp()
                 IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
                 IslandGestureAction.TAKE_SCREENSHOT -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -282,58 +383,74 @@ class IslandOverlayService : AccessibilityService() {
             is LiveActivityItem.Media -> primary.packageName
             is LiveActivityItem.NotificationBanner -> primary.packageName
             is LiveActivityItem.ProgressTask -> primary.packageName
+            is LiveActivityItem.DeliveryTracker -> primary.packageName
+            is LiveActivityItem.OtpCode -> primary.packageName
+            is LiveActivityItem.SportsScore -> primary.packageName
             else -> null
         }
-        if (pkg != null) {
-            IslandStateBus.onLaunchPackage?.invoke(pkg)
-        } else {
-            IslandStateBus.setMode(IslandMode.QUICK_LAUNCHER)
-        }
+        pkg?.let { IslandStateBus.onLaunchPackage?.invoke(it) }
     }
 
     private fun toggleFlashlight() {
-        runCatching {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = cm.cameraIdList.firstOrNull() ?: return
-            torchEnabled = !torchEnabled
-            cm.setTorchMode(cameraId, torchEnabled)
-            IslandStateBus.setTorchState(torchEnabled)
+        val monitor = torchMonitor ?: return
+        val requestedState = !monitor.enabled.value
+        monitor.setEnabled(requestedState).onSuccess {
             IslandStateBus.upsertActivity(
                 LiveActivityItem.SystemAlert(
                     id = "sys_torch",
                     category = "flashlight",
-                    title = if (torchEnabled) "Flashlight On" else "Flashlight Off",
+                    title = if (requestedState) "Flashlight On" else "Flashlight Off",
                     detail = "Action Notch",
-                    accentHex = if (torchEnabled) 0xFFFBBF24 else 0xFF94A3B8,
-                    expiresAt = System.currentTimeMillis() + 2400L
+                    accentHex = if (requestedState) 0xFFFBBF24 else 0xFF94A3B8,
+                    expiresAt = temporaryExpiry(IslandConfigStore.config.value, 2400L)
                 )
             )
         }
     }
 
-    private fun loadQuickLauncherApps() {
-        serviceScope.launch(Dispatchers.IO) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = packageManager.queryIntentActivities(intent, 0)
-                .filter { it.activityInfo.packageName != packageName }
-                .take(8)
-                .map { info ->
-                    val pkg = info.activityInfo.packageName
-                    val label = info.loadLabel(packageManager).toString()
-                    val drawable = info.loadIcon(packageManager)
-                    val bmp = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                        drawable.bitmap
-                    } else {
-                        Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).also { canvasBmp ->
-                            val c = Canvas(canvasBmp)
-                            drawable.setBounds(0, 0, 72, 72)
-                            drawable.draw(c)
-                        }
-                    }
-                    QuickAppShortcut(label = label, packageName = pkg, icon = bmp)
-                }
-            IslandStateBus.setQuickApps(resolved)
+    private fun temporaryExpiry(cfg: IslandConfig, fallbackMs: Long): Long {
+        val duration = if (cfg.autoCollapseSeconds > 0f) (cfg.autoCollapseSeconds * 1000).toLong() else fallbackMs
+        return System.currentTimeMillis() + duration
+    }
+
+    private fun startPlaybackObserver() {
+        runCatching {
+            val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioManager = manager
+            manager.registerAudioPlaybackCallback(audioPlaybackCallback, Handler(Looper.getMainLooper()))
+            publishAudioFallback(isMusicPlaybackActive())
         }
+    }
+
+    private fun isMusicPlaybackActive(): Boolean = runCatching {
+        val manager = audioManager ?: return false
+        manager.isMusicActive && manager.activePlaybackConfigurations.isNotEmpty()
+    }.getOrDefault(false)
+
+    private fun publishAudioFallback(isPlaying: Boolean) {
+        if (!IslandConfigStore.config.value.enableMediaModule || !isPlaying) {
+            IslandStateBus.removeActivity("media_fallback")
+            return
+        }
+        serviceScope.launch {
+            // Ignore short system/UI sounds; retain only playback that remains active.
+            delay(700L)
+            val stillPlaying = isMusicPlaybackActive()
+            if (!stillPlaying || !IslandConfigStore.config.value.enableMediaModule) return@launch
+            val hasMetadataPlayback = IslandStateBus.state.value.activities
+                .filterIsInstance<LiveActivityItem.Media>()
+                .any { it.isPlaying }
+            if (!hasMetadataPlayback) {
+                IslandStateBus.upsertActivity(
+                    LiveActivityItem.AudioIndicator(packageName = ""),
+                    autoShowCompact = true
+                )
+            }
+        }
+    }
+
+    private fun playIslandSound() {
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEY_CLICK) }
     }
 
     private fun registerSystemReceivers() {
@@ -350,9 +467,44 @@ class IslandOverlayService : AccessibilityService() {
         }
     }
 
+    private fun isTransientSystemPackage(pkg: String): Boolean {
+        if (pkg == packageName || pkg == "com.android.systemui") return true
+        val imePackage = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')
+        return !imePackage.isNullOrBlank() && pkg == imePackage
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotBlank() && !isTransientSystemPackage(pkg) && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
+                lastForegroundPackage = pkg
+                if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
+                foregroundIconJob?.cancel()
+                foregroundIconJob = serviceScope.launch(Dispatchers.IO) {
+                    val app = runCatching {
+                        val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+                            ?.activityInfo?.packageName
+                        val appInfo = packageManager.getApplicationInfo(pkg, 0)
+                        val label = if (pkg == home) "Home" else packageManager.getApplicationLabel(appInfo).toString()
+                        val drawable = packageManager.getApplicationIcon(appInfo)
+                        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                            drawable.bitmap
+                        } else Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { bitmap ->
+                            val canvas = Canvas(bitmap)
+                            drawable.setBounds(0, 0, canvas.width, canvas.height)
+                            drawable.draw(canvas)
+                        }
+                        ForegroundAppInfo(label, pkg, bitmap)
+                    }.getOrNull()
+                    // PackageManager lookups can finish out of order when users switch apps
+                    // rapidly. Never publish an icon that belongs to a stale window event.
+                    if (pkg == lastForegroundPackage) {
+                        IslandStateBus.setForegroundApp(app)
+                        if (app == null) lastForegroundPackage = null // Retry if PackageManager temporarily failed.
+                    }
+                }
+            }
             val cfg = IslandConfigStore.config.value
             val isBanking = cfg.autoHideOnBankingApps && bankingPackages.contains(pkg)
             val isLandscape = cfg.autoHideInLandscape &&
@@ -373,10 +525,29 @@ class IslandOverlayService : AccessibilityService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(systemEventReceiver) }
+        runCatching { audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback) }
+        audioManager = null
+        torchStateJob?.cancel()
+        torchStateJob = null
+        torchMonitor?.close()
+        torchMonitor = null
+        telemetryJob?.cancel()
+        telemetryJob = null
+        if (::telemetryMonitor.isInitialized) telemetryMonitor.stop()
         overlayView?.let { runCatching { windowManager.removeView(it) } }
+        overlayView = null
+        overlayAttached = false
+        serviceConnected = false
         lifecycleOwner.onDestroy()
         serviceScope.cancel()
+        IslandStateBus.onIslandModeChanged = null
+        IslandStateBus.onStartStashDrag = null
+        dragController = null
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "IslandOverlayService"
     }
 }
 
@@ -389,21 +560,43 @@ private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, Saved
     override val viewModelStore: ViewModelStore get() = store
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
+    private var storeCleared = false
+
     fun onCreate() {
+        if (lifecycleRegistry.currentState != Lifecycle.State.INITIALIZED) return
         savedStateController.performAttach()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
     }
 
     fun onResume() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        if (lifecycleRegistry.currentState == Lifecycle.State.INITIALIZED ||
+            lifecycleRegistry.currentState == Lifecycle.State.DESTROYED
+        ) return
+        if (lifecycleRegistry.currentState == Lifecycle.State.CREATED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        }
+        if (lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
     }
 
     fun onDestroy() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        store.clear()
+        when (lifecycleRegistry.currentState) {
+            Lifecycle.State.RESUMED -> lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            else -> Unit
+        }
+        if (lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
+        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED &&
+            lifecycleRegistry.currentState != Lifecycle.State.INITIALIZED
+        ) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
+        if (!storeCleared) {
+            storeCleared = true
+            store.clear()
+        }
     }
 }

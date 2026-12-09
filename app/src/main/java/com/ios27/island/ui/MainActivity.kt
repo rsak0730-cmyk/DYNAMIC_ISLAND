@@ -1,17 +1,19 @@
 package com.ios27.island.ui
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,12 +38,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -64,24 +63,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.ios27.island.data.IslandConfig
+import com.ios27.island.service.IslandNotificationService
+import com.ios27.island.service.IslandOverlayService
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ios27.island.IslandApplication
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.SpringPhysicsPreset
-import com.ios27.island.service.IslandNotificationService
-import com.ios27.island.service.IslandOverlayService
+import com.ios27.island.ui.settings.PixelCustomizerScreen
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -94,8 +94,10 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Color(0xFF38BDF8),
-                    background = Color(0xFF060913),
-                    surface = Color(0xFF0F172A)
+                    background = Color(0xFF090B0F),
+                    surface = Color(0xFF14171C),
+                    onSurface = Color(0xFFF2F4F7),
+                    onBackground = Color(0xFFF2F4F7)
                 )
             ) {
                 IslandCustomizerDashboard()
@@ -109,21 +111,25 @@ fun IslandCustomizerDashboard() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cfg by IslandConfigStore.config.collectAsState()
+    var accessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
+    var notificationAccessEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
+    var permissionFeedback by remember { mutableStateOf<String?>(null) }
 
-    var hasAccessibility by remember { mutableStateOf(isAccessibilityEnabled(context)) }
-    var hasNotificationAccess by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var hasBatteryIgnore by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
-
-    DisposableEffect(lifecycleOwner) {
+    fun refreshPermissionState() {
+        accessibilityEnabled = isAccessibilityServiceEnabled(context)
+        notificationAccessEnabled = isNotificationListenerEnabled(context)
+    }
+    DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasAccessibility = isAccessibilityEnabled(context)
-                hasNotificationAccess = isNotificationListenerEnabled(context)
-                hasBatteryIgnore = isIgnoringBatteryOptimizations(context)
-            }
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissionState()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionFeedback = if (granted) "Bluetooth access granted." else "Bluetooth alerts need Bluetooth access."
     }
 
     val accent = Color(cfg.accentColorHex)
@@ -131,11 +137,7 @@ fun IslandCustomizerDashboard() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0B1120), Color(0xFF05070E), Color(0xFF090D1A))
-                )
-            )
+            .background(Color(0xFF090B0F))
     ) {
         Column(
             modifier = Modifier
@@ -143,8 +145,8 @@ fun IslandCustomizerDashboard() {
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header
             Row(
@@ -154,59 +156,59 @@ fun IslandCustomizerDashboard() {
             ) {
                 Column {
                     Text(
-                        text = "iOS 27 Dynamic Island",
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        text = "Dynamic Island",
+                        color = Color(0xFFF2F4F7),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Liquid Glass Studio & Live Calibrator",
-                        color = Color.White.copy(alpha = 0.65f),
+                        text = "Overlay, appearance and activity controls",
+                        color = Color(0xFFA7AFBA),
                         fontSize = 13.sp
                     )
                 }
                 Switch(
                     checked = cfg.enabled,
                     onCheckedChange = { on -> IslandConfigStore.update(context) { it.copy(enabled = on) } },
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent)
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = accent.copy(alpha = 0.72f),
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFF292E35),
+                        uncheckedThumbColor = Color(0xFFB8C0CA),
+                        uncheckedBorderColor = Color(0xFF414852)
+                    )
                 )
             }
 
-            // 1. Permissions Setup Card
-            GlassCard(title = "Required Permissions", icon = Icons.Rounded.Shield, accent = accent) {
-                PermissionRow(
-                    title = "Accessibility Overlay (Required)",
-                    subtitle = "Draws the pill over the status bar & camera cutout",
-                    granted = hasAccessibility
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            PermissionManagerCard(
+                context = context,
+                accessibilityEnabled = accessibilityEnabled,
+                notificationAccessEnabled = notificationAccessEnabled,
+                feedback = permissionFeedback,
+                accent = accent,
+                onOpenAccessibility = {
+                    permissionFeedback = openSettings(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
+                onOpenNotificationAccess = {
+                    permissionFeedback = openSettings(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                },
+                onRequestBluetooth = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    ) bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    else permissionFeedback = "Bluetooth access is already granted or not required on this Android version."
                 }
-                PermissionRow(
-                    title = "Notification & Media Access",
-                    subtitle = "Reads music, timers, calls, and live notifications",
-                    granted = hasNotificationAccess
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
-                PermissionRow(
-                    title = "Unrestricted Battery",
-                    subtitle = "Prevents One UI from closing the island in background",
-                    granted = hasBatteryIgnore
-                ) {
-                    runCatching {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }
-                }
-            }
+            )
+            FailureDiagnosticsCard(context, accent)
+
+            // PixelMatrixCanvas is composed inside the island capsule itself; this card exposes its style controls.
+            PixelCustomizerScreen(accent)
 
             // 2. Live Animation Test Studio
             GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {
                 Text(
                     "Tap buttons below to preview morphing, dual-split bubbles, and gestures live at the top of your screen:",
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = Color(0xFFB3BAC4),
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -239,7 +241,7 @@ fun IslandCustomizerDashboard() {
                     }
                     DemoChip("Reset", Color(0xFFFB7185).copy(alpha = 0.35f)) {
                         IslandConfigStore.update(context) {
-                            it.copy(offsetX = 0f, offsetY = 6f, idleWidth = 114f, idleHeight = 32f, compactWidth = 212f, expandedWidth = 352f, cornerRadius = 28f)
+                            it.copy(offsetX = 0f, offsetY = 6f, idleWidth = 170f, idleHeight = 52f, compactWidth = 212f, expandedWidth = 352f, cornerRadius = 28f)
                         }
                     }
                 }
@@ -250,10 +252,10 @@ fun IslandCustomizerDashboard() {
                 LabeledSlider("Vertical Position (Y)", cfg.offsetY, 0f..80f, "${cfg.offsetY.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(offsetY = v) }
                 }
-                LabeledSlider("Idle Pill Width", cfg.idleWidth, 72f..190f, "${cfg.idleWidth.roundToInt()} dp", accent) { v ->
+                LabeledSlider("Idle Pill Width", cfg.idleWidth, 56f..360f, "${cfg.idleWidth.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(idleWidth = v) }
                 }
-                LabeledSlider("Idle Pill Height", cfg.idleHeight, 24f..52f, "${cfg.idleHeight.roundToInt()} dp", accent) { v ->
+                LabeledSlider("Idle Pill Height", cfg.idleHeight, 20f..96f, "${cfg.idleHeight.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(idleHeight = v) }
                 }
                 LabeledSlider("Compact Active Width", cfg.compactWidth, 160f..290f, "${cfg.compactWidth.roundToInt()} dp", accent) { v ->
@@ -268,11 +270,14 @@ fun IslandCustomizerDashboard() {
                 LabeledSlider("Dual-Bubble Split Gap", cfg.splitBubbleGap, 2f..20f, "${cfg.splitBubbleGap.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(splitBubbleGap = v) }
                 }
+                LabeledSlider("Auto-normalize / Activity Timeout", cfg.autoCollapseSeconds, 0f..30f, if (cfg.autoCollapseSeconds == 0f) "Off" else "${cfg.autoCollapseSeconds.roundToInt()} sec", accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(autoCollapseSeconds = v) }
+                }
             }
 
             // 4. Liquid Glass & Spring Motion Studio
             GlassCard(title = "Liquid Glass & Motion Physics", icon = Icons.Rounded.AutoAwesome, accent = accent) {
-                Text("Glass Visual Theme", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Glass Visual Theme", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IslandThemeStyle.entries.forEach { style ->
                         FilterChip(
@@ -285,7 +290,7 @@ fun IslandCustomizerDashboard() {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Spring Animation Feel", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Spring Animation Feel", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpringPhysicsPreset.entries.forEach { preset ->
                         FilterChip(
@@ -298,7 +303,7 @@ fun IslandCustomizerDashboard() {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Accent Glow Color", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Accent Glow Color", color = Color(0xFFC4CAD2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 val swatches = listOf(0xFF38BDF8, 0xFFA855F7, 0xFF34D399, 0xFFF472B6, 0xFFFBBF24, 0xFFFFFFFF)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     swatches.forEach { hex ->
@@ -326,6 +331,24 @@ fun IslandCustomizerDashboard() {
                 ToggleRow("Tactile Haptic Feedback", cfg.enableHaptics, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(enableHaptics = v) }
                 }
+                ToggleRow("Animated Foreground App Icon", cfg.enableForegroundAppIndicator, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(enableForegroundAppIndicator = v) }
+                }
+                ToggleRow("Sound Effects", cfg.soundEffectsEnabled, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundEffectsEnabled = v) }
+                }
+                ToggleRow("Open / Close Sound", cfg.soundOnOpenClose, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnOpenClose = v) }
+                }
+                ToggleRow("Notification Sound", cfg.soundOnNotifications, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnNotifications = v) }
+                }
+                ToggleRow("Charging / Unplug Sound", cfg.soundOnCharging, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnCharging = v) }
+                }
+                ToggleRow("Drag & Share Sound", cfg.soundOnSharing, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(soundOnSharing = v) }
+                }
             }
 
             // 5. Action Notch & Gestures
@@ -338,6 +361,9 @@ fun IslandCustomizerDashboard() {
                 }
                 GesturePicker("Long Press", cfg.longPressAction, accent) { a ->
                     IslandConfigStore.update(context) { it.copy(longPressAction = a) }
+                }
+                GesturePicker("Swipe Up", cfg.swipeUpAction, accent) { a ->
+                    IslandConfigStore.update(context) { it.copy(swipeUpAction = a) }
                 }
                 GesturePicker("Swipe Down", cfg.swipeDownAction, accent) { a ->
                     IslandConfigStore.update(context) { it.copy(swipeDownAction = a) }
@@ -370,6 +396,21 @@ fun IslandCustomizerDashboard() {
                 ToggleRow("Auto-Hide on UPI & Banking Apps", cfg.autoHideOnBankingApps, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(autoHideOnBankingApps = v) }
                 }
+                ToggleRow("Quiet hours · 10 PM–7 AM (calls still show)", cfg.quietHoursEnabled, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(quietHoursEnabled = v) }
+                }
+                ToggleRow("Reduce motion", cfg.reducedMotion, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(reducedMotion = v) }
+                }
+                ToggleRow("Larger touch targets", cfg.largeTouchTargets, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(largeTouchTargets = v) }
+                }
+                ToggleRow("High-contrast controls", cfg.highContrastControls, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(highContrastControls = v) }
+                }
+                ToggleRow("Respect system Battery Saver", cfg.respectSystemBatterySaver, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(respectSystemBatterySaver = v) }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -378,28 +419,142 @@ fun IslandCustomizerDashboard() {
 }
 
 @Composable
-private fun GlassCard(
+private fun FailureDiagnosticsCard(context: Context, accent: Color) {
+    var report by remember(context) { mutableStateOf(IslandApplication.readLatestFailure(context)) }
+    if (report.isNullOrBlank()) return
+
+    GlassCard(title = "Service diagnostic", icon = Icons.Rounded.Refresh, accent = accent) {
+        Text(
+            "A startup or service failure was captured locally. Share this report to help identify why Accessibility marks the overlay as not working.",
+            color = Color(0xFFA7AFBA), fontSize = 12.sp
+        )
+        Text(
+            report.orEmpty().takeLast(6000),
+            color = Color(0xFFE6EAF0),
+            fontSize = 10.sp,
+            maxLines = 14,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                runCatching {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Dynamic Island accessibility failure")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(share, "Share diagnostic"))
+                }
+            }) { Text("Share report", fontSize = 11.sp) }
+            Button(onClick = {
+                IslandApplication.clearLatestFailure(context)
+                report = null
+            }) { Text("Clear", fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
+private fun PermissionManagerCard(
+    context: Context,
+    accessibilityEnabled: Boolean,
+    notificationAccessEnabled: Boolean,
+    feedback: String?,
+    accent: Color,
+    onOpenAccessibility: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onRequestBluetooth: () -> Unit
+) {
+    GlassCard(title = "Permission Manager", icon = Icons.Rounded.Refresh, accent = accent) {
+        Text(
+            "Enable Accessibility to load the pill. Notification access adds live alerts; Bluetooth access enables headset alerts.",
+            color = Color(0xFFA7AFBA), fontSize = 12.sp
+        )
+        PermissionActionRow(
+            title = "Accessibility service · required for pill",
+            granted = accessibilityEnabled,
+            accent = accent,
+            actionLabel = if (accessibilityEnabled) "Manage" else "Enable",
+            onClick = onOpenAccessibility
+        )
+        PermissionActionRow(
+            title = "Notification listener · optional",
+            granted = notificationAccessEnabled,
+            accent = accent,
+            actionLabel = if (notificationAccessEnabled) "Manage" else "Enable",
+            onClick = onOpenNotificationAccess
+        )
+        val bluetoothGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        PermissionActionRow(
+            title = "Bluetooth headset alerts · optional",
+            granted = bluetoothGranted,
+            accent = accent,
+            actionLabel = if (bluetoothGranted) "Granted" else "Allow",
+            onClick = onRequestBluetooth
+        )
+        feedback?.let { Text(it, color = accent, fontSize = 11.sp) }
+    }
+}
+
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    granted: Boolean,
+    accent: Color,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(if (granted) "Enabled" else "Not enabled", color = if (granted) Color(0xFF34D399) else Color(0xFFFBBF24), fontSize = 10.sp)
+        }
+        Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = accent.copy(alpha = 0.2f))) {
+            Text(actionLabel, color = Color.White, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun openSettings(context: Context, intent: Intent): String? = runCatching {
+    context.startActivity(intent)
+}.fold({ null }, { "Could not open system settings: ${it.localizedMessage ?: "unknown error"}" })
+
+private fun isAccessibilityServiceEnabled(context: Context): Boolean = runCatching {
+    val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        ?: return@runCatching false
+    val splitter = TextUtils.SimpleStringSplitter(':')
+    splitter.setString(enabled)
+    while (splitter.hasNext()) if (splitter.next().equals(expected, ignoreCase = true)) return@runCatching true
+    false
+}.getOrDefault(false)
+
+private fun isNotificationListenerEnabled(context: Context): Boolean = runCatching {
+    val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return@runCatching false
+    enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+}.getOrDefault(false)
+
+@Composable
+internal fun GlassCard(
     title: String,
     icon: ImageVector,
     accent: Color,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF131B2E).copy(alpha = 0.9f), Color(0xFF0C1220).copy(alpha = 0.94f))
-                )
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), accent.copy(alpha = 0.25f))),
-                shape
-            )
-            .padding(16.dp),
+            .background(Color(0xFF14171C))
+            .border(1.dp, Color(0xFF292E35), shape)
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -408,32 +563,6 @@ private fun GlassCard(
             Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
         content()
-    }
-}
-
-@Composable
-private fun PermissionRow(title: String, subtitle: String, granted: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .clickable { onClick() }
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-            contentDescription = null,
-            tint = if (granted) Color(0xFF34D399) else Color(0xFFFBBF24),
-            modifier = Modifier.size(22.dp)
-        )
     }
 }
 
@@ -458,7 +587,7 @@ private fun LabeledSlider(
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                inactiveTrackColor = Color(0xFF353B44)
             )
         )
     }
@@ -509,37 +638,12 @@ private fun GesturePicker(
 private fun DemoChip(label: String, bg: Color, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = bg),
-        modifier = Modifier.height(34.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = bg.copy(alpha = 0.16f)),
+        modifier = Modifier.height(36.dp).border(1.dp, bg.copy(alpha = 0.34f), RoundedCornerShape(12.dp)),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
     ) {
         Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
-}
-
-private fun isAccessibilityEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-    val splitter = TextUtils.SimpleStringSplitter(':')
-    splitter.setString(enabled)
-    while (splitter.hasNext()) {
-        if (splitter.next().equals(expected, ignoreCase = true)) return true
-    }
-    return false
-}
-
-private fun isNotificationListenerEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
-    return flat.contains(expected, ignoreCase = true)
-}
-
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    return pm.isIgnoringBatteryOptimizations(context.packageName)
 }

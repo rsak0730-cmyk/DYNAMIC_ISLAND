@@ -2,6 +2,7 @@ package com.ios27.island.data
 
 import android.app.PendingIntent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,8 +11,7 @@ import kotlinx.coroutines.flow.update
 enum class IslandMode {
     IDLE,
     COMPACT,
-    EXPANDED,
-    QUICK_LAUNCHER
+    EXPANDED
 }
 
 sealed class LiveActivityItem(open val id: String, open val priority: Int) {
@@ -28,6 +28,12 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val contentIntent: PendingIntent? = null
     ) : LiveActivityItem(id, priority = 30)
 
+    data class AudioIndicator(
+        override val id: String = "media_fallback",
+        val packageName: String,
+        val isPlaying: Boolean = true
+    ) : LiveActivityItem(id, priority = 40)
+
     data class NotificationBanner(
         override val id: String,
         val packageName: String,
@@ -38,9 +44,36 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val icon: Bitmap? = null,
         val contentIntent: PendingIntent? = null,
         val isCall: Boolean = false,
+        val callOngoing: Boolean = false,
+        val callStartedAtElapsed: Long = 0L,
         val actionLabels: List<String> = emptyList(),
-        val actionIntents: List<PendingIntent> = emptyList()
+        val actionIntents: List<PendingIntent> = emptyList(),
+        val expiresAt: Long = System.currentTimeMillis() + 5000L
     ) : LiveActivityItem(id, priority = if (isCall) 100 else 75)
+
+    data class DeliveryTracker(
+        override val id: String,
+        val packageName: String,
+        val provider: String,
+        val status: String,
+        val etaText: String? = null,
+        val progress: Float = 0.35f
+    ) : LiveActivityItem(id, priority = 60)
+
+    data class OtpCode(
+        override val id: String,
+        val packageName: String,
+        val appName: String,
+        val code: String,
+        val expiresAt: Long
+    ) : LiveActivityItem(id, priority = 78)
+
+    data class SportsScore(
+        override val id: String,
+        val packageName: String,
+        val update: String,
+        val expiresAt: Long = System.currentTimeMillis() + 12_000L
+    ) : LiveActivityItem(id, priority = 55)
 
     data class ProgressTask(
         override val id: String,
@@ -48,7 +81,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val title: String,
         val subtitle: String,
         val progress: Float, // 0f..1f
-        val contentIntent: PendingIntent? = null
+        val contentIntent: PendingIntent? = null,
+        val silenceExpiresAtMillis: Long? = null
     ) : LiveActivityItem(id, priority = 50)
 
     data class SystemAlert(
@@ -62,10 +96,34 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
     ) : LiveActivityItem(id, priority = 90)
 }
 
-data class QuickAppShortcut(
+data class ForegroundAppInfo(
     val label: String,
     val packageName: String,
     val icon: Bitmap?
+)
+
+enum class ChargingPhase { IDLE, PLUGGING, CHARGING, HEALTH_CAP, FULL, UNPLUGGING }
+
+data class DeviceTelemetry(
+    val foregroundApp: ForegroundAppInfo? = null,
+    val appDominantColor: Long = 0xFF38BDF8,
+    val pitchDegrees: Float = 0f,
+    val rollDegrees: Float = 0f,
+    val tiltX: Float = 0f,
+    val cameraActive: Boolean = false,
+    val microphoneActive: Boolean = false,
+    val musicActive: Boolean = false,
+    val isCharging: Boolean = false,
+    val batteryPercent: Int = 0,
+    val chargeWatts: Float = 0f,
+    val batteryTemperatureC: Float = 0f,
+    val chargingPhase: ChargingPhase = ChargingPhase.IDLE,
+    val chargeEventId: Long = 0L,
+    val chargeStartedAtElapsed: Long = 0L,
+    val chargeStartPercent: Int = 0,
+    val chargeSummary: String? = null,
+    val rimColorHex: Long = 0xFF38BDF8,
+    val thermalStatus: Int = 0
 )
 
 data class IslandUiState(
@@ -74,7 +132,12 @@ data class IslandUiState(
     val activeIndex: Int = 0,
     val isHiddenBySmartRule: Boolean = false,
     val isTorchOn: Boolean = false,
-    val quickApps: List<QuickAppShortcut> = emptyList()
+    val foregroundApp: ForegroundAppInfo? = null,
+    val isReceivingDrop: Boolean = false,
+    val dropPreviewLabel: String? = null,
+    val activityRevision: Long = 0L,
+    val expandedAtMillis: Long = 0L,
+    val deviceTelemetry: DeviceTelemetry = DeviceTelemetry()
 ) {
     val primaryActivity: LiveActivityItem?
         get() = activities.getOrNull(activeIndex.coerceIn(0, (activities.size - 1).coerceAtLeast(0)))
@@ -96,36 +159,46 @@ object IslandStateBus {
     var onMediaSeek: ((Long) -> Unit)? = null
     var onExecuteGesture: ((IslandGestureAction) -> Unit)? = null
     var onLaunchPackage: ((String) -> Unit)? = null
+    var onStartStashDrag: ((String) -> Unit)? = null
+    var onIslandModeChanged: ((IslandMode, IslandMode) -> Unit)? = null
 
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val filtered = current.activities.filterNot { it.id == item.id }
-            val sorted = (filtered + item).sortedByDescending { it.priority }
+            val sorted = (filtered + item).sortedWith(
+                compareByDescending<LiveActivityItem> { activity ->
+                    if (activity is LiveActivityItem.Media && activity.isPlaying) 85 else activity.priority
+                }.thenByDescending { activity ->
+                    if (activity is LiveActivityItem.NotificationBanner) activity.timestamp else 0L
+                }
+            )
             val nextMode = when {
-                current.mode == IslandMode.EXPANDED || current.mode == IslandMode.QUICK_LAUNCHER -> current.mode
+                current.mode == IslandMode.EXPANDED -> current.mode
                 autoShowCompact -> IslandMode.COMPACT
                 else -> current.mode
             }
             current.copy(
                 activities = sorted,
-                activeIndex = 0,
-                mode = nextMode
+                activeIndex = sorted.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
+                mode = nextMode,
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (current.mode == IslandMode.EXPANDED) SystemClock.elapsedRealtime() else current.expandedAtMillis
             )
         }
     }
 
     fun removeActivity(id: String) {
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot { it.id == id }
-            val nextMode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) {
-                IslandMode.IDLE
-            } else {
-                current.mode
-            }
+            val nextMode = if (remaining.isEmpty()) IslandMode.IDLE else current.mode
             current.copy(
                 activities = remaining,
-                activeIndex = 0,
-                mode = nextMode
+                activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
+                mode = nextMode,
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (nextMode == IslandMode.EXPANDED) current.expandedAtMillis else 0L
             )
         }
     }
@@ -133,25 +206,42 @@ object IslandStateBus {
     fun pruneExpiredAlerts() {
         val now = System.currentTimeMillis()
         _state.update { current ->
+            val selectedId = current.primaryActivity?.id
             val remaining = current.activities.filterNot {
-                it is LiveActivityItem.SystemAlert && now >= it.expiresAt
+                (it is LiveActivityItem.SystemAlert && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.OtpCode && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.SportsScore && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.ProgressTask && it.silenceExpiresAtMillis?.let { expiry -> now >= expiry } == true)
             }
             if (remaining.size == current.activities.size) return@update current
             current.copy(
                 activities = remaining,
-                activeIndex = 0,
-                mode = if (remaining.isEmpty() && current.mode != IslandMode.QUICK_LAUNCHER) IslandMode.IDLE else current.mode
+                activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
+                mode = if (remaining.isEmpty()) IslandMode.IDLE else current.mode,
+                activityRevision = current.activityRevision + 1,
+                expandedAtMillis = if (remaining.isEmpty()) 0L else current.expandedAtMillis
             )
         }
     }
 
     fun setMode(mode: IslandMode) {
+        val previous = _state.value.mode
         _state.update { current ->
             val resolved = if (mode == IslandMode.COMPACT && current.activities.isEmpty()) {
                 IslandMode.IDLE
             } else mode
-            current.copy(mode = resolved)
+            current.copy(
+                mode = resolved,
+                expandedAtMillis = when {
+                    resolved != IslandMode.EXPANDED -> 0L
+                    current.mode != IslandMode.EXPANDED -> SystemClock.elapsedRealtime()
+                    else -> current.expandedAtMillis
+                }
+            )
         }
+        val currentMode = _state.value.mode
+        if (previous != currentMode) onIslandModeChanged?.invoke(previous, currentMode)
     }
 
     fun cycleActivity(delta: Int) {
@@ -170,8 +260,25 @@ object IslandStateBus {
         _state.update { it.copy(isTorchOn = on) }
     }
 
-    fun setQuickApps(apps: List<QuickAppShortcut>) {
-        _state.update { it.copy(quickApps = apps) }
+    fun setForegroundApp(app: ForegroundAppInfo?) {
+        _state.update { it.copy(foregroundApp = app) }
+    }
+
+    fun setDeviceTelemetry(telemetry: DeviceTelemetry) {
+        _state.update {
+            it.copy(
+                deviceTelemetry = telemetry,
+                foregroundApp = telemetry.foregroundApp ?: it.foregroundApp
+            )
+        }
+    }
+
+    fun setReceivingDrop(receiving: Boolean) {
+        _state.update { it.copy(isReceivingDrop = receiving, dropPreviewLabel = if (receiving) it.dropPreviewLabel else null) }
+    }
+
+    fun setDropPreview(label: String?) {
+        _state.update { it.copy(dropPreviewLabel = label) }
     }
 
     // Live Preview / Test Simulators for the Customization Panel

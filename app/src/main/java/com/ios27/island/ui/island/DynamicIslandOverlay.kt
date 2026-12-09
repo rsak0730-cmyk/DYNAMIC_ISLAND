@@ -195,9 +195,9 @@ fun DynamicIslandOverlay() {
         }
     }
 
-    val targetCorner = if (stashExpanded) 28.dp else when (ui.mode) {
-        IslandMode.IDLE, IslandMode.COMPACT -> 50.dp
-        IslandMode.EXPANDED -> 28.dp
+    val targetCorner = if (stashExpanded) cfg.cornerRadius.dp else when (ui.mode) {
+        IslandMode.IDLE, IslandMode.COMPACT -> minOf(cfg.cornerRadius.dp, targetHeight / 2)
+        IslandMode.EXPANDED -> cfg.cornerRadius.dp
     }
 
     val animWidth by animateDpAsState(targetWidth, springSpecDp, label = "islandWidth")
@@ -385,6 +385,7 @@ fun DynamicIslandOverlay() {
                             audioActive = ui.deviceTelemetry.musicActive || ui.activities.any {
                                 (it is LiveActivityItem.Media && it.isPlaying) || it is LiveActivityItem.AudioIndicator
                             },
+                            compactLayout = cfg.idleWidth < 125f || cfg.idleHeight < 36f,
                             onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) }
                         )
                         IslandMode.COMPACT -> CompactActivityContent(item = primary, accent = accentColor, telemetry = ui.deviceTelemetry, onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) })
@@ -550,6 +551,7 @@ private fun IdlePillContent(
     telemetry: DeviceTelemetry = DeviceTelemetry(),
     downloadActive: Boolean = false,
     audioActive: Boolean = false,
+    compactLayout: Boolean = false,
     onLaunchApp: (String) -> Unit = {}
 ) {
     var clockTime by remember { mutableStateOf(LocalDateTime.now()) }
@@ -566,9 +568,9 @@ private fun IdlePillContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (isTorchOn) {
+        if (!compactLayout && isTorchOn) {
             Icon(Icons.Rounded.FlashlightOn, contentDescription = "Torch on", tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp))
-        } else if (foregroundApp?.icon != null) {
+        } else if (!compactLayout && foregroundApp?.icon != null) {
             AppIconPillComponent(
                 foregroundApp = foregroundApp,
                 dominantColorHex = telemetry.appDominantColor,
@@ -589,24 +591,26 @@ private fun IdlePillContent(
             Text(
                 text = clockTime.format(timeFormat),
                 color = Color(0xFFF2F4F7),
-                fontSize = 14.sp,
+                fontSize = if (compactLayout) 11.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,
                 letterSpacing = 0.15.sp,
                 maxLines = 1
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(clockTime.format(dateFormat), color = Color(0xFFA7AFBA), fontSize = 9.sp, maxLines = 1)
-                Icon(
-                    Icons.Rounded.BatteryChargingFull,
-                    contentDescription = if (telemetry.isCharging) "Charging" else "Battery",
-                    tint = if (telemetry.isCharging) Color(0xFF70C8B5) else Color(0xFFA7AFBA),
-                    modifier = Modifier.size(12.dp)
-                )
-                val chargeLabel = if (telemetry.isCharging && telemetry.chargeWatts > 0f) {
-                    "${telemetry.batteryPercent}% · ${"%.1f".format(Locale.getDefault(), telemetry.chargeWatts)}W"
-                } else "${telemetry.batteryPercent}%"
-                Text(chargeLabel, color = Color(0xFFC4CAD2), fontSize = 9.sp, maxLines = 1)
+            if (!compactLayout) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(clockTime.format(dateFormat), color = Color(0xFFA7AFBA), fontSize = 9.sp, maxLines = 1)
+                    Icon(
+                        Icons.Rounded.BatteryChargingFull,
+                        contentDescription = if (telemetry.isCharging) "Charging" else "Battery",
+                        tint = if (telemetry.isCharging) Color(0xFF70C8B5) else Color(0xFFA7AFBA),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    val chargeLabel = if (telemetry.isCharging && telemetry.chargeWatts > 0f) {
+                        "${telemetry.batteryPercent}% · ${"%.1f".format(Locale.getDefault(), telemetry.chargeWatts)}W"
+                    } else "${telemetry.batteryPercent}%"
+                    Text(chargeLabel, color = Color(0xFFC4CAD2), fontSize = 9.sp, maxLines = 1)
+                }
             }
         }
     }

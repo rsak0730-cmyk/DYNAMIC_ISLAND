@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.Build
@@ -66,20 +67,22 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!IslandConfig.settings.value.detectInAppAudioReels) return
-            val hasActiveAudio = configs?.any { cfg ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cfg.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-                } else {
-                    true
-                }
+
+            val hasMediaUsage = configs?.any { cfg ->
+                val usage = cfg.audioAttributes.usage
+                usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
             } == true
 
-            val currentPkg = IslandStateBus.state.value.foregroundPackage
-            IslandStateBus.updateInAppAudioActive(
-                context = this@IslandOverlayService,
-                activePackage = currentPkg,
-                isPlaying = hasActiveAudio
-            )
+            // Re-check slightly after config change so AudioManager.isMusicActive reflects the new state
+            mainHandler.postDelayed({
+                val isOutputtingAudio = hasMediaUsage && (audioManager?.isMusicActive == true)
+                val currentPkg = IslandStateBus.state.value.foregroundPackage
+                IslandStateBus.updateInAppAudioActive(
+                    context = this@IslandOverlayService,
+                    activePackage = currentPkg,
+                    isPlaying = isOutputtingAudio
+                )
+            }, 120L)
         }
     }
 
@@ -176,7 +179,6 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 24f
                         }
                         cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED -> {
-                            // Tight wrap around Galaxy A14 5G teardrop camera collar so pages are never blocked
                             targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 12f
                             targetHeightDp = cfg.cameraCollarHeightDp + 14f
                         }

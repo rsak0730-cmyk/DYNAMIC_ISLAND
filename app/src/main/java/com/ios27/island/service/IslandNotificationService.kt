@@ -224,7 +224,8 @@ class IslandNotificationService : NotificationListenerService() {
                     title = title.ifEmpty { getAppLabel(statusBarNotif.packageName) },
                     subtitle = text.ifEmpty { "${(fraction * 100).toInt()}%" },
                     progress = fraction,
-                    contentIntent = notif.contentIntent
+                    contentIntent = notif.contentIntent,
+                    silenceExpiresAtMillis = System.currentTimeMillis() + 2_000L
                 )
             )
             return

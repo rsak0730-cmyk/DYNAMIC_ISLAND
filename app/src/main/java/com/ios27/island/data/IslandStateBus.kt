@@ -81,7 +81,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val title: String,
         val subtitle: String,
         val progress: Float, // 0f..1f
-        val contentIntent: PendingIntent? = null
+        val contentIntent: PendingIntent? = null,
+        val silenceExpiresAtMillis: Long? = null
     ) : LiveActivityItem(id, priority = 50)
 
     data class SystemAlert(
@@ -210,7 +211,8 @@ object IslandStateBus {
                 (it is LiveActivityItem.SystemAlert && now >= it.expiresAt) ||
                     (it is LiveActivityItem.NotificationBanner && !it.isCall && now >= it.expiresAt) ||
                     (it is LiveActivityItem.OtpCode && now >= it.expiresAt) ||
-                    (it is LiveActivityItem.SportsScore && now >= it.expiresAt)
+                    (it is LiveActivityItem.SportsScore && now >= it.expiresAt) ||
+                    (it is LiveActivityItem.ProgressTask && it.silenceExpiresAtMillis?.let { expiry -> now >= expiry } == true)
             }
             if (remaining.size == current.activities.size) return@update current
             current.copy(

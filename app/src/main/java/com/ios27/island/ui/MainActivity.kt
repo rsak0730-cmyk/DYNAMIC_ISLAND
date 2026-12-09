@@ -362,6 +362,12 @@ fun IslandCustomizerDashboard() {
                 GesturePicker("Long Press", cfg.longPressAction, accent) { a ->
                     IslandConfigStore.update(context) { it.copy(longPressAction = a) }
                 }
+                GesturePicker("Swipe Up", cfg.swipeUpAction, accent) { a ->
+                    IslandConfigStore.update(context) { it.copy(swipeUpAction = a) }
+                }
+                GesturePicker("Swipe Down", cfg.swipeDownAction, accent) { a ->
+                    IslandConfigStore.update(context) { it.copy(swipeDownAction = a) }
+                }
             }
 
             // 6. Live Modules & Smart Auto-Hide

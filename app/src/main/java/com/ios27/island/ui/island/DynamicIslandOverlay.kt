@@ -273,17 +273,15 @@ fun DynamicIslandOverlay() {
                                 when {
                                     dragY > 42f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (ui.mode == IslandMode.COMPACT || ui.mode == IslandMode.IDLE) {
-                                            IslandStateBus.setMode(if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
-                                        }
+                                        IslandStateBus.onExecuteGesture?.invoke(cfg.swipeDownAction)
                                     }
                                     dragY < -36f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (stashItems.isNotEmpty()) {
+                                        if (stashItems.isNotEmpty() && stashExpanded) {
                                             stashExpanded = false
                                             compositionScope.launch { stashRepository.clearAll() }
                                         } else {
-                                            IslandStateBus.setMode(if (ui.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
+                                            IslandStateBus.onExecuteGesture?.invoke(cfg.swipeUpAction)
                                         }
                                     }
                                     abs(dragX) > 48f -> {

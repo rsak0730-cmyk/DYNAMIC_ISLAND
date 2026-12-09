@@ -340,6 +340,10 @@ class IslandOverlayService : AccessibilityService() {
                         if (cur.mode == IslandMode.EXPANDED) IslandMode.COMPACT else IslandMode.EXPANDED
                     )
                 }
+                IslandGestureAction.COLLAPSE_ISLAND -> {
+                    val cur = IslandStateBus.state.value
+                    IslandStateBus.setMode(if (cur.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
+                }
                 IslandGestureAction.OPEN_APP -> openActiveActivityApp()
                 IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
                 IslandGestureAction.TAKE_SCREENSHOT -> {

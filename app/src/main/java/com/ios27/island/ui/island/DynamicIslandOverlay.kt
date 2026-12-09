@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -381,7 +382,7 @@ fun DynamicIslandOverlay(
     val accentColor = when (settings.auraTheme) {
         AuraTheme.NEON_RGB -> Color.hsv(rgbHue, 0.85f, 1f)
         AuraTheme.STEALTH_AMOLED -> Color.White.copy(alpha = 0.72f)
-        AuraTheme.LIQUID_GLASS -> lerp(baseAccent, Color.White, 0.28f)
+        AuraTheme.LIQUID_GLASS -> lerpColor(baseAccent, Color.White, 0.28f)
         AuraTheme.CYBER_PIXEL -> baseAccent
     }
 
@@ -549,7 +550,6 @@ fun DynamicIslandOverlay(
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Smart Swipe Volume / Brightness HUD takes priority during active swipe
                         val activeSwipe = state.swipeHud
                         if (activeSwipe != null) {
                             SwipeSliderContent(

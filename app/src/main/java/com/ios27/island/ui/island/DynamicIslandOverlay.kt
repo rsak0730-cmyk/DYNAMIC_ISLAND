@@ -159,20 +159,6 @@ fun DynamicIslandOverlay() {
     } else pixelConfig.animation
     val pixelIsQuietIdle = ui.mode == IslandMode.IDLE && ui.activities.isEmpty() && !ui.deviceTelemetry.isCharging && !ui.deviceTelemetry.musicActive && !ui.isReceivingDrop
     val animationsEnabled = !cfg.reducedMotion && !batterySaverOn && !pixelIsQuietIdle
-    val mascotActivity = when {
-        ui.isReceivingDrop -> MascotActivity.DRAG
-        ui.deviceTelemetry.isCharging -> MascotActivity.CHARGING
-        ui.deviceTelemetry.musicActive || primary is LiveActivityItem.Media && primary.isPlaying -> MascotActivity.MUSIC
-        primary is LiveActivityItem.NotificationBanner && primary.isCall && !primary.callOngoing -> MascotActivity.INCOMING_CALL
-        primary is LiveActivityItem.NotificationBanner && primary.isCall -> MascotActivity.ONGOING_CALL
-        primary is LiveActivityItem.DeliveryTracker -> MascotActivity.DELIVERY
-        primary is LiveActivityItem.NotificationBanner && listOf(primary.title, primary.message).any { text ->
-            listOf("weather", "rain", "sunny", "snow", "storm").any { it in text.lowercase() }
-        } -> MascotActivity.WEATHER
-        primary is LiveActivityItem.NotificationBanner -> MascotActivity.NOTIFICATION
-        else -> MascotActivity.IDLE
-    }
-    val showMascot = mascotActivity != MascotActivity.IDLE || stashExpanded || ui.mode == IslandMode.EXPANDED
 
     val targetWidth = if (stashExpanded && ui.mode == IslandMode.IDLE) cfg.expandedWidth.dp else if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
         IslandMode.IDLE -> cfg.idleWidth.dp
@@ -388,7 +374,13 @@ fun DynamicIslandOverlay() {
                             tinyLayout = cfg.idleWidth < 90f,
                             onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) }
                         )
-                        IslandMode.COMPACT -> CompactActivityContent(item = primary, accent = accentColor, telemetry = ui.deviceTelemetry, onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) })
+                        IslandMode.COMPACT -> CompactActivityContent(
+                            item = primary,
+                            accent = accentColor,
+                            telemetry = ui.deviceTelemetry,
+                            foregroundApp = ui.foregroundApp.takeIf { cfg.enableForegroundAppIndicator },
+                            onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) }
+                        )
                         IslandMode.EXPANDED -> ExpandedActivityContent(
                             item = primary,
                             accent = accentColor,
@@ -397,15 +389,6 @@ fun DynamicIslandOverlay() {
                             onCollapse = { IslandStateBus.setMode(IslandMode.COMPACT) }
                         )
                     }
-                }
-
-                this@Row.AnimatedVisibility(
-                    visible = showMascot,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
-                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.62f, animationSpec = tween(220)),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.7f, animationSpec = tween(140))
-                ) {
-                    IslandMascot(accent = accentColor, activity = mascotActivity, size = if (ui.mode == IslandMode.EXPANDED) 44.dp else 36.dp, animate = animationsEnabled)
                 }
 
                 this@Row.AnimatedVisibility(
@@ -608,9 +591,11 @@ private fun IdlePillContent(
                         tint = if (telemetry.isCharging) Color(0xFF70C8B5) else Color(0xFFA7AFBA),
                         modifier = Modifier.size(12.dp)
                     )
-                    val chargeLabel = if (telemetry.isCharging && telemetry.chargeWatts > 0f) {
-                        "${telemetry.batteryPercent}% · ${"%.1f".format(Locale.getDefault(), telemetry.chargeWatts)}W"
-                    } else "${telemetry.batteryPercent}%"
+                    val chargeLabel = when {
+                        telemetry.isCharging && telemetry.chargeWatts > 0f -> "Charging ${telemetry.batteryPercent}% · ${"%.1f".format(Locale.getDefault(), telemetry.chargeWatts)}W"
+                        telemetry.isCharging -> "Charging ${telemetry.batteryPercent}%"
+                        else -> "${telemetry.batteryPercent}%"
+                    }
                     Text(chargeLabel, color = Color(0xFFC4CAD2), fontSize = 9.sp, maxLines = 1)
                 }
             }
@@ -623,6 +608,7 @@ private fun CompactActivityContent(
     item: LiveActivityItem?,
     accent: Color,
     telemetry: DeviceTelemetry,
+    foregroundApp: com.ios27.island.data.ForegroundAppInfo? = null,
     onLaunchApp: (String) -> Unit
 ) {
     if (item == null) {
@@ -704,7 +690,17 @@ private fun CompactActivityContent(
             }
 
             is LiveActivityItem.ProgressTask -> {
-                Icon(Icons.Rounded.Timer, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp))
+                val activeIcon = foregroundApp?.icon
+                if (activeIcon != null) {
+                    Image(
+                        bitmap = activeIcon.asImageBitmap(),
+                        contentDescription = foregroundApp.label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(19.dp).clip(RoundedCornerShape(5.dp))
+                    )
+                } else {
+                    Icon(Icons.Rounded.Timer, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp))
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = item.subtitle,

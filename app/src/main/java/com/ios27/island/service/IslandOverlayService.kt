@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -466,10 +467,17 @@ class IslandOverlayService : AccessibilityService() {
         }
     }
 
+    private fun isTransientSystemPackage(pkg: String): Boolean {
+        if (pkg == packageName || pkg == "com.android.systemui") return true
+        val imePackage = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')
+        return !imePackage.isNullOrBlank() && pkg == imePackage
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank() && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
+            if (pkg.isNotBlank() && !isTransientSystemPackage(pkg) && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
                 lastForegroundPackage = pkg
                 if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
                 foregroundIconJob?.cancel()

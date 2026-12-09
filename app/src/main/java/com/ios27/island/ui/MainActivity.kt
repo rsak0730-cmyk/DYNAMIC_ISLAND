@@ -241,7 +241,7 @@ fun IslandCustomizerDashboard() {
                     }
                     DemoChip("Reset", Color(0xFFFB7185).copy(alpha = 0.35f)) {
                         IslandConfigStore.update(context) {
-                            it.copy(offsetX = 0f, offsetY = 6f, idleWidth = 132f, idleHeight = 38f, compactWidth = 212f, expandedWidth = 352f, cornerRadius = 28f)
+                            it.copy(offsetX = 0f, offsetY = 6f, idleWidth = 170f, idleHeight = 52f, compactWidth = 212f, expandedWidth = 352f, cornerRadius = 28f)
                         }
                     }
                 }

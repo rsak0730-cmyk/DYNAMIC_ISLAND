@@ -113,6 +113,7 @@ import com.ios27.island.pixel.PixelThemeRepository
 import com.ios27.island.stash.IslandStashRepository
 import com.ios27.island.ui.island.OriginDragDropIslandContent
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -352,8 +353,8 @@ fun DynamicIslandOverlay() {
                         amplitude = if (ui.deviceTelemetry.musicActive || ui.activities.any { it is LiveActivityItem.Media && it.isPlaying }) 0.82f else 0.48f,
                         tilt = ui.deviceTelemetry.tiltX,
                         animate = animationsEnabled,
-                        columns = 34,
-                        rows = 8
+                        columns = (animWidth.value / (pixelConfig.cellSizeDp + pixelConfig.cellGapDp).coerceAtLeast(1)).roundToInt().coerceIn(10, 64),
+                        rows = (animHeight.value / (pixelConfig.cellSizeDp + pixelConfig.cellGapDp).coerceAtLeast(1)).roundToInt().coerceIn(4, 24)
                     )
                 }
 
@@ -386,6 +387,7 @@ fun DynamicIslandOverlay() {
                                 (it is LiveActivityItem.Media && it.isPlaying) || it is LiveActivityItem.AudioIndicator
                             },
                             compactLayout = cfg.idleWidth < 125f || cfg.idleHeight < 36f,
+                            tinyLayout = cfg.idleWidth < 90f,
                             onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) }
                         )
                         IslandMode.COMPACT -> CompactActivityContent(item = primary, accent = accentColor, telemetry = ui.deviceTelemetry, onLaunchApp = { IslandStateBus.onLaunchPackage?.invoke(it) })
@@ -552,10 +554,12 @@ private fun IdlePillContent(
     downloadActive: Boolean = false,
     audioActive: Boolean = false,
     compactLayout: Boolean = false,
+    tinyLayout: Boolean = false,
     onLaunchApp: (String) -> Unit = {}
 ) {
     var clockTime by remember { mutableStateOf(LocalDateTime.now()) }
     val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault()) }
+    val compactTimeFormat = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()) }
     val dateFormat = remember { DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -564,7 +568,7 @@ private fun IdlePillContent(
         }
     }
     Row(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = if (compactLayout) 2.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -589,9 +593,9 @@ private fun IdlePillContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = clockTime.format(timeFormat),
+                text = clockTime.format(if (compactLayout) compactTimeFormat else timeFormat),
                 color = Color(0xFFF2F4F7),
-                fontSize = if (compactLayout) 11.sp else 14.sp,
+                fontSize = if (tinyLayout) 8.sp else if (compactLayout) 11.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,
                 letterSpacing = 0.15.sp,

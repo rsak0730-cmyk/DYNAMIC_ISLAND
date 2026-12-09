@@ -252,10 +252,10 @@ fun IslandCustomizerDashboard() {
                 LabeledSlider("Vertical Position (Y)", cfg.offsetY, 0f..80f, "${cfg.offsetY.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(offsetY = v) }
                 }
-                LabeledSlider("Idle Pill Width", cfg.idleWidth, 90f..220f, "${cfg.idleWidth.roundToInt()} dp", accent) { v ->
+                LabeledSlider("Idle Pill Width", cfg.idleWidth, 56f..360f, "${cfg.idleWidth.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(idleWidth = v) }
                 }
-                LabeledSlider("Idle Pill Height", cfg.idleHeight, 28f..60f, "${cfg.idleHeight.roundToInt()} dp", accent) { v ->
+                LabeledSlider("Idle Pill Height", cfg.idleHeight, 20f..96f, "${cfg.idleHeight.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(idleHeight = v) }
                 }
                 LabeledSlider("Compact Active Width", cfg.compactWidth, 160f..290f, "${cfg.compactWidth.roundToInt()} dp", accent) { v ->

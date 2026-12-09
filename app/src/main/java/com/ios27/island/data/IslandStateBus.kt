@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -34,7 +35,7 @@ data class MediaActivity(
     val title: String = "",
     val artist: String = "",
     val isPlaying: Boolean = false,
-    val isInAppAudioOnly: Boolean = false, // True for Instagram Reels, Shorts, in-app players
+    val isInAppAudioOnly: Boolean = false,
     val albumArt: ImageBitmap? = null,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L
@@ -157,7 +158,6 @@ object IslandStateBus {
 
     fun updateInAppAudioActive(context: Context, activePackage: String?, isPlaying: Boolean) {
         val currentMedia = _state.value.media
-        // Do not overwrite rich MediaSession metadata if a dedicated music player is already active
         if (currentMedia != null && !currentMedia.isInAppAudioOnly && currentMedia.isPlaying) {
             return
         }
@@ -231,7 +231,12 @@ object IslandStateBus {
         var bitmap: Bitmap? = null
 
         try {
-            val appInfo = pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
             label = pm.getApplicationLabel(appInfo).toString()
             val drawable = pm.getApplicationIcon(appInfo)
             bitmap = drawableToBitmap(drawable, 96)
@@ -282,7 +287,6 @@ object IslandStateBus {
                 val b = px and 0xFF
                 val maxC = maxOf(r, g, b)
                 val minC = minOf(r, g, b)
-                // Prefer saturated non-white/non-black brand pixels
                 if (maxC > 65 && (maxC - minC) > 35) {
                     rSum += r
                     gSum += g

@@ -1,155 +1,153 @@
 package com.ios27.island.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
-enum class IslandThemeStyle(val label: String) {
-    LIQUID_GLASS("iOS 27 Liquid Glass"),
-    PITCH_BLACK("OLED Pitch Black"),
-    NEON_AURORA("Neon Liquid Rim"),
-    FROSTED_CRYSTAL("Frosted Crystal")
+enum class IslandIdleStyle(val key: String) {
+    /** Fuses flush to top bezel hugging the Galaxy A14 5G teardrop camera cutout */
+    CAMERA_ATTACHED("camera_attached"),
+    /** Classic floating rounded capsule below the status bar */
+    FLOATING_PILL("floating_pill");
+
+    companion object {
+        fun fromKey(key: String?): IslandIdleStyle =
+            entries.firstOrNull { it.key == key } ?: CAMERA_ATTACHED
+    }
 }
 
-enum class SpringPhysicsPreset(
-    val label: String,
-    val dampingRatio: Float,
-    val stiffness: Float
-) {
-    LIQUID_SOFT("iOS 27 Liquid", 0.58f, 340f),
-    BALANCED("Balanced Bounce", 0.68f, 440f),
-    SNAPPY("Ultra Snappy", 0.80f, 620f)
-}
-
-enum class IslandGestureAction(val label: String) {
-    EXPAND_ISLAND("Expand Island"),
-    OPEN_APP("Open Active App"),
-    QUICK_LAUNCHER("Quick App Drawer"),
-    TOGGLE_FLASHLIGHT("Toggle Flashlight"),
-    TAKE_SCREENSHOT("Take Screenshot"),
-    LOCK_SCREEN("Lock Screen"),
-    TOGGLE_PLAY_PAUSE("Play / Pause Media"),
-    NONE("Do Nothing")
-}
-
-data class IslandConfig(
+data class IslandSettings(
     val enabled: Boolean = true,
-    // Cutout & Position Calibration (dp)
-    val offsetX: Float = 0f,
-    val offsetY: Float = 6f,
-    // Size & Shape Calibration (dp)
-    val idleWidth: Float = 114f,
-    val idleHeight: Float = 32f,
-    val compactWidth: Float = 212f,
-    val expandedWidth: Float = 352f,
-    val cornerRadius: Float = 28f,
-    val splitBubbleGap: Float = 8f,
-    // Liquid Glass & Physics
-    val themeStyle: IslandThemeStyle = IslandThemeStyle.LIQUID_GLASS,
-    val springPreset: SpringPhysicsPreset = SpringPhysicsPreset.LIQUID_SOFT,
-    val borderGlowIntensity: Float = 0.72f,
-    val accentColorHex: Long = 0xFF38BDF8,
-    val enableHaptics: Boolean = true,
-    val showIdlePill: Boolean = true,
-    // Action Notch / Gesture Controls
-    val singleTapAction: IslandGestureAction = IslandGestureAction.OPEN_APP,
-    val doubleTapAction: IslandGestureAction = IslandGestureAction.TOGGLE_FLASHLIGHT,
-    val longPressAction: IslandGestureAction = IslandGestureAction.EXPAND_ISLAND,
-    val swipeDownAction: IslandGestureAction = IslandGestureAction.QUICK_LAUNCHER,
-    // Live Activity Modules
-    val enableMediaModule: Boolean = true,
-    val enableNotificationsModule: Boolean = true,
-    val enableBatteryModule: Boolean = true,
-    val enableBluetoothModule: Boolean = true,
-    val enableRingerModule: Boolean = true,
-    val enableProgressActivities: Boolean = true,
-    // Smart Auto-Hide Rules
+    val idleStyle: IslandIdleStyle = IslandIdleStyle.CAMERA_ATTACHED,
+    // Position offsets in dp (0f = centered horizontally, 0f = flush to top bezel)
+    val offsetXDp: Float = 0f,
+    val offsetYDp: Float = 0f,
+    // Idle Camera Collar dimensions (calibrated for Samsung Galaxy A14 5G V-notch)
+    val cameraCollarWidthDp: Float = 78f,
+    val cameraCollarHeightDp: Float = 34f,
+    val earCurveRadiusDp: Float = 14f,
+    // Active Extended Pill dimensions
+    val compactPillWidthDp: Float = 196f,
+    val compactPillHeightDp: Float = 38f,
+    val pillCornerRadiusDp: Float = 22f,
+    val activeTopDropDp: Float = 4f,
+    // Pixel animation & visual behavior
+    val pixelMatrixEnabled: Boolean = true,
+    val pixelGlowStrength: Float = 0.85f,
+    val detectInAppAudioReels: Boolean = true,
+    val showAppOpenSpark: Boolean = true,
+    val appOpenSparkDurationMs: Long = 800L,
+    // Page protection rules
     val autoHideInLandscape: Boolean = true,
-    val autoHideOnBankingApps: Boolean = true
+    val autoHideInFullscreen: Boolean = true,
+    val showActiveAppIcon: Boolean = true
 )
 
-object IslandConfigStore {
-    private const val PREFS_NAME = "ios27_island_config"
-    private val _config = MutableStateFlow(IslandConfig())
-    val config: StateFlow<IslandConfig> = _config.asStateFlow()
+object IslandConfig {
+    private const val PREFS_NAME = "ios27_island_a14_prefs"
+
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_IDLE_STYLE = "idle_style"
+    private const val KEY_OFFSET_X = "offset_x_dp"
+    private const val KEY_OFFSET_Y = "offset_y_dp"
+    private const val KEY_COLLAR_W = "collar_w_dp"
+    private const val KEY_COLLAR_H = "collar_h_dp"
+    private const val KEY_EAR_RADIUS = "ear_radius_dp"
+    private const val KEY_PILL_W = "pill_w_dp"
+    private const val KEY_PILL_H = "pill_h_dp"
+    private const val KEY_PILL_CORNER = "pill_corner_dp"
+    private const val KEY_ACTIVE_DROP = "active_top_drop_dp"
+    private const val KEY_PIXEL_MATRIX = "pixel_matrix"
+    private const val KEY_PIXEL_GLOW = "pixel_glow"
+    private const val KEY_IN_APP_AUDIO = "detect_in_app_audio"
+    private const val KEY_APP_SPARK = "show_app_spark"
+    private const val KEY_APP_SPARK_MS = "app_spark_ms"
+    private const val KEY_HIDE_LANDSCAPE = "hide_landscape"
+    private const val KEY_HIDE_FULLSCREEN = "hide_fullscreen"
+    private const val KEY_SHOW_APP_ICON = "show_app_icon"
+
+    private var prefs: SharedPreferences? = null
+
+    private val _settings = MutableStateFlow(IslandSettings())
+    val settings: StateFlow<IslandSettings> = _settings.asStateFlow()
 
     fun init(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _config.value = IslandConfig(
-            enabled = prefs.getBoolean("enabled", true),
-            offsetX = prefs.getFloat("offsetX", 0f),
-            offsetY = prefs.getFloat("offsetY", 6f),
-            idleWidth = prefs.getFloat("idleWidth", 114f),
-            idleHeight = prefs.getFloat("idleHeight", 32f),
-            compactWidth = prefs.getFloat("compactWidth", 212f),
-            expandedWidth = prefs.getFloat("expandedWidth", 352f),
-            cornerRadius = prefs.getFloat("cornerRadius", 28f),
-            splitBubbleGap = prefs.getFloat("splitBubbleGap", 8f),
-            themeStyle = runCatching {
-                IslandThemeStyle.valueOf(prefs.getString("themeStyle", IslandThemeStyle.LIQUID_GLASS.name)!!)
-            }.getOrDefault(IslandThemeStyle.LIQUID_GLASS),
-            springPreset = runCatching {
-                SpringPhysicsPreset.valueOf(prefs.getString("springPreset", SpringPhysicsPreset.LIQUID_SOFT.name)!!)
-            }.getOrDefault(SpringPhysicsPreset.LIQUID_SOFT),
-            borderGlowIntensity = prefs.getFloat("borderGlowIntensity", 0.72f),
-            accentColorHex = prefs.getLong("accentColorHex", 0xFF38BDF8),
-            enableHaptics = prefs.getBoolean("enableHaptics", true),
-            showIdlePill = prefs.getBoolean("showIdlePill", true),
-            singleTapAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("singleTapAction", IslandGestureAction.OPEN_APP.name)!!)
-            }.getOrDefault(IslandGestureAction.OPEN_APP),
-            doubleTapAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("doubleTapAction", IslandGestureAction.TOGGLE_FLASHLIGHT.name)!!)
-            }.getOrDefault(IslandGestureAction.TOGGLE_FLASHLIGHT),
-            longPressAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("longPressAction", IslandGestureAction.EXPAND_ISLAND.name)!!)
-            }.getOrDefault(IslandGestureAction.EXPAND_ISLAND),
-            swipeDownAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("swipeDownAction", IslandGestureAction.QUICK_LAUNCHER.name)!!)
-            }.getOrDefault(IslandGestureAction.QUICK_LAUNCHER),
-            enableMediaModule = prefs.getBoolean("enableMediaModule", true),
-            enableNotificationsModule = prefs.getBoolean("enableNotificationsModule", true),
-            enableBatteryModule = prefs.getBoolean("enableBatteryModule", true),
-            enableBluetoothModule = prefs.getBoolean("enableBluetoothModule", true),
-            enableRingerModule = prefs.getBoolean("enableRingerModule", true),
-            enableProgressActivities = prefs.getBoolean("enableProgressActivities", true),
-            autoHideInLandscape = prefs.getBoolean("autoHideInLandscape", true),
-            autoHideOnBankingApps = prefs.getBoolean("autoHideOnBankingApps", true)
+        if (prefs != null) return
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        _settings.value = IslandSettings(
+            enabled = sp.getBoolean(KEY_ENABLED, true),
+            idleStyle = IslandIdleStyle.fromKey(sp.getString(KEY_IDLE_STYLE, null)),
+            offsetXDp = sp.getFloat(KEY_OFFSET_X, 0f),
+            offsetYDp = sp.getFloat(KEY_OFFSET_Y, 0f),
+            cameraCollarWidthDp = sp.getFloat(KEY_COLLAR_W, 78f),
+            cameraCollarHeightDp = sp.getFloat(KEY_COLLAR_H, 34f),
+            earCurveRadiusDp = sp.getFloat(KEY_EAR_RADIUS, 14f),
+            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 196f),
+            compactPillHeightDp = sp.getFloat(KEY_PILL_H, 38f),
+            pillCornerRadiusDp = sp.getFloat(KEY_PILL_CORNER, 22f),
+            activeTopDropDp = sp.getFloat(KEY_ACTIVE_DROP, 4f),
+            pixelMatrixEnabled = sp.getBoolean(KEY_PIXEL_MATRIX, true),
+            pixelGlowStrength = sp.getFloat(KEY_PIXEL_GLOW, 0.85f),
+            detectInAppAudioReels = sp.getBoolean(KEY_IN_APP_AUDIO, true),
+            showAppOpenSpark = sp.getBoolean(KEY_APP_SPARK, true),
+            appOpenSparkDurationMs = sp.getLong(KEY_APP_SPARK_MS, 800L),
+            autoHideInLandscape = sp.getBoolean(KEY_HIDE_LANDSCAPE, true),
+            autoHideInFullscreen = sp.getBoolean(KEY_HIDE_FULLSCREEN, true),
+            showActiveAppIcon = sp.getBoolean(KEY_SHOW_APP_ICON, true)
         )
     }
 
-    fun update(context: Context, transform: (IslandConfig) -> IslandConfig) {
-        val updated = transform(_config.value)
-        _config.value = updated
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
-            putBoolean("enabled", updated.enabled)
-            putFloat("offsetX", updated.offsetX)
-            putFloat("offsetY", updated.offsetY)
-            putFloat("idleWidth", updated.idleWidth)
-            putFloat("idleHeight", updated.idleHeight)
-            putFloat("compactWidth", updated.compactWidth)
-            putFloat("expandedWidth", updated.expandedWidth)
-            putFloat("cornerRadius", updated.cornerRadius)
-            putFloat("splitBubbleGap", updated.splitBubbleGap)
-            putString("themeStyle", updated.themeStyle.name)
-            putString("springPreset", updated.springPreset.name)
-            putFloat("borderGlowIntensity", updated.borderGlowIntensity)
-            putLong("accentColorHex", updated.accentColorHex)
-            putBoolean("enableHaptics", updated.enableHaptics)
-            putBoolean("showIdlePill", updated.showIdlePill)
-            putString("singleTapAction", updated.singleTapAction.name)
-            putString("doubleTapAction", updated.doubleTapAction.name)
-            putString("longPressAction", updated.longPressAction.name)
-            putString("swipeDownAction", updated.swipeDownAction.name)
-            putBoolean("enableMediaModule", updated.enableMediaModule)
-            putBoolean("enableNotificationsModule", updated.enableNotificationsModule)
-            putBoolean("enableBatteryModule", updated.enableBatteryModule)
-            putBoolean("enableBluetoothModule", updated.enableBluetoothModule)
-            putBoolean("enableRingerModule", updated.enableRingerModule)
-            putBoolean("enableProgressActivities", updated.enableProgressActivities)
-            putBoolean("autoHideInLandscape", updated.autoHideInLandscape)
-            putBoolean("autoHideOnBankingApps", updated.autoHideOnBankingApps)
+    fun update(transform: (IslandSettings) -> IslandSettings) {
+        _settings.update { current ->
+            val updated = transform(current)
+            persist(updated)
+            updated
+        }
+    }
+
+    /** Snaps geometry specifically to the Samsung Galaxy A14 5G Infinity-V teardrop cutout */
+    fun applyGalaxyA14CameraPreset() {
+        update {
+            it.copy(
+                idleStyle = IslandIdleStyle.CAMERA_ATTACHED,
+                offsetXDp = 0f,
+                offsetYDp = 0f,
+                cameraCollarWidthDp = 78f,
+                cameraCollarHeightDp = 34f,
+                earCurveRadiusDp = 14f,
+                compactPillWidthDp = 196f,
+                compactPillHeightDp = 38f,
+                pillCornerRadiusDp = 22f,
+                activeTopDropDp = 4f
+            )
+        }
+    }
+
+    private fun persist(s: IslandSettings) {
+        prefs?.edit()?.apply {
+            putBoolean(KEY_ENABLED, s.enabled)
+            putString(KEY_IDLE_STYLE, s.idleStyle.key)
+            putFloat(KEY_OFFSET_X, s.offsetXDp)
+            putFloat(KEY_OFFSET_Y, s.offsetYDp)
+            putFloat(KEY_COLLAR_W, s.cameraCollarWidthDp)
+            putFloat(KEY_COLLAR_H, s.cameraCollarHeightDp)
+            putFloat(KEY_EAR_RADIUS, s.earCurveRadiusDp)
+            putFloat(KEY_PILL_W, s.compactPillWidthDp)
+            putFloat(KEY_PILL_H, s.compactPillHeightDp)
+            putFloat(KEY_PILL_CORNER, s.pillCornerRadiusDp)
+            putFloat(KEY_ACTIVE_DROP, s.activeTopDropDp)
+            putBoolean(KEY_PIXEL_MATRIX, s.pixelMatrixEnabled)
+            putFloat(KEY_PIXEL_GLOW, s.pixelGlowStrength)
+            putBoolean(KEY_IN_APP_AUDIO, s.detectInAppAudioReels)
+            putBoolean(KEY_APP_SPARK, s.showAppOpenSpark)
+            putLong(KEY_APP_SPARK_MS, s.appOpenSparkDurationMs)
+            putBoolean(KEY_HIDE_LANDSCAPE, s.autoHideInLandscape)
+            putBoolean(KEY_HIDE_FULLSCREEN, s.autoHideInFullscreen)
+            putBoolean(KEY_SHOW_APP_ICON, s.showActiveAppIcon)
             apply()
         }
     }

@@ -1,531 +1,519 @@
 package com.ios27.island.ui
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ios27.island.data.CallActivity
+import com.ios27.island.data.CallPhase
 import com.ios27.island.data.IslandConfig
-import com.ios27.island.data.IslandConfigStore
-import com.ios27.island.data.IslandGestureAction
+import com.ios27.island.data.IslandIdleStyle
 import com.ios27.island.data.IslandStateBus
-import com.ios27.island.data.IslandThemeStyle
-import com.ios27.island.data.SpringPhysicsPreset
+import com.ios27.island.data.MediaActivity
+import com.ios27.island.data.TransferActivity
 import com.ios27.island.service.IslandNotificationService
 import com.ios27.island.service.IslandOverlayService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        IslandConfigStore.init(applicationContext)
-
+        IslandConfig.init(this)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF38BDF8),
-                    background = Color(0xFF060913),
-                    surface = Color(0xFF0F172A)
-                )
-            ) {
-                IslandCustomizerDashboard()
-            }
+            IslandControlCenter()
         }
     }
 }
 
 @Composable
-fun IslandCustomizerDashboard() {
+private fun IslandControlCenter() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val cfg by IslandConfigStore.config.collectAsState()
+    val settings by IslandConfig.settings.collectAsState()
+    val scope = rememberCoroutineScope()
 
+    var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibility by remember { mutableStateOf(isAccessibilityEnabled(context)) }
-    var hasNotificationAccess by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var hasBatteryIgnore by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var hasNotifListener by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
+    var hasPhonePerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasPhonePerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlay = Settings.canDrawOverlays(context)
                 hasAccessibility = isAccessibilityEnabled(context)
-                hasNotificationAccess = isNotificationListenerEnabled(context)
-                hasBatteryIgnore = isIgnoringBatteryOptimizations(context)
+                hasNotifListener = isNotificationListenerEnabled(context)
+                hasPhonePerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_PHONE_STATE
+                ) == PackageManager.PERMISSION_GRANTED
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val accent = Color(cfg.accentColorHex)
+    val bgBrush = Brush.verticalGradient(
+        colors = listOf(Color(0xFF060A14), Color(0xFF0B1324), Color(0xFF070B14))
+    )
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0B1120), Color(0xFF05070E), Color(0xFF090D1A))
-                )
-            )
+            .background(bgBrush)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header
+            Column {
+                Text(
+                    text = "Dynamic Island Studio",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Galaxy A14 5G • Camera-Attached Morph",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Switch(
+                checked = settings.enabled,
+                onCheckedChange = { enabled -> IslandConfig.update { it.copy(enabled = enabled) } },
+                colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
+            )
+        }
+
+        // Section 1: Required Services & Permissions
+        GlassCard(title = "1. System Bridges") {
+            PermissionRow(
+                label = "Display Over Apps",
+                granted = hasOverlay,
+                onClick = {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                }
+            )
+            PermissionRow(
+                label = "Accessibility Overlay & App Tracker",
+                granted = hasAccessibility,
+                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            )
+            PermissionRow(
+                label = "Notification & Media Listener",
+                granted = hasNotifListener,
+                onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            )
+            PermissionRow(
+                label = "Call State & Notification Permission",
+                granted = hasPhonePerm,
+                onClick = {
+                    val perms = buildList {
+                        add(Manifest.permission.READ_PHONE_STATE)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    permLauncher.launch(perms)
+                }
+            )
+        }
+
+        // Section 2: Galaxy A14 5G Camera Fit & Position Calibration
+        GlassCard(title = "2. Galaxy A14 5G Camera Fit & Position") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
+                Button(
+                    onClick = { IslandConfig.applyGalaxyA14CameraPreset() },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                ) {
+                    Text("Snap to A14 V-Notch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val next = if (settings.idleStyle == IslandIdleStyle.CAMERA_ATTACHED) {
+                            IslandIdleStyle.FLOATING_PILL
+                        } else {
+                            IslandIdleStyle.CAMERA_ATTACHED
+                        }
+                        IslandConfig.update { it.copy(idleStyle = next) }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
-                        text = "iOS 27 Dynamic Island",
+                        text = if (settings.idleStyle == IslandIdleStyle.CAMERA_ATTACHED) {
+                            "Mode: Camera Collar"
+                        } else {
+                            "Mode: Floating Pill"
+                        },
                         color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Liquid Glass Studio & Live Calibrator",
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
-                Switch(
-                    checked = cfg.enabled,
-                    onCheckedChange = { on -> IslandConfigStore.update(context) { it.copy(enabled = on) } },
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent)
-                )
             }
 
-            // 1. Permissions Setup Card
-            GlassCard(title = "Required Permissions", icon = Icons.Rounded.Shield, accent = accent) {
-                PermissionRow(
-                    title = "Accessibility Overlay (Required)",
-                    subtitle = "Draws the pill over the status bar & camera cutout",
-                    granted = hasAccessibility
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-                PermissionRow(
-                    title = "Notification & Media Access",
-                    subtitle = "Reads music, timers, calls, and live notifications",
-                    granted = hasNotificationAccess
-                ) {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
-                PermissionRow(
-                    title = "Unrestricted Battery",
-                    subtitle = "Prevents One UI from closing the island in background",
-                    granted = hasBatteryIgnore
-                ) {
-                    runCatching {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }
-                }
-            }
-
-            // 2. Live Animation Test Studio
-            GlassCard(title = "Test Live Island Animations", icon = Icons.Rounded.AutoAwesome, accent = accent) {
-                Text(
-                    "Tap buttons below to preview morphing, dual-split bubbles, and gestures live at the top of your screen:",
-                    color = Color.White.copy(alpha = 0.68f),
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DemoChip("Music", accent) { IslandStateBus.triggerDemoMusic() }
-                    DemoChip("+ Split Timer", Color(0xFFFBBF24)) { IslandStateBus.triggerDemoTimer() }
-                    DemoChip("Incoming Call", Color(0xFF34D399)) { IslandStateBus.triggerDemoCall() }
-                    DemoChip("Charging", Color(0xFF22C55E)) { IslandStateBus.triggerDemoCharging() }
-                    DemoChip("Clear", Color(0xFFFB7185)) { IslandStateBus.clearDemos() }
-                }
-            }
-
-            // 3. Position & Size Calibration
-            GlassCard(title = "Position, Cutout & Size", icon = Icons.Rounded.Tune, accent = accent) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DemoChip("Left Hole", Color.White.copy(alpha = 0.18f)) {
-                        IslandConfigStore.update(context) { it.copy(offsetX = -115f) }
-                    }
-                    DemoChip("Center Hole", accent.copy(alpha = 0.45f)) {
-                        IslandConfigStore.update(context) { it.copy(offsetX = 0f) }
-                    }
-                    DemoChip("Right Hole", Color.White.copy(alpha = 0.18f)) {
-                        IslandConfigStore.update(context) { it.copy(offsetX = 115f) }
-                    }
-                    DemoChip("Reset", Color(0xFFFB7185).copy(alpha = 0.35f)) {
-                        IslandConfigStore.update(context) {
-                            it.copy(offsetX = 0f, offsetY = 6f, idleWidth = 114f, idleHeight = 32f, compactWidth = 212f, expandedWidth = 352f, cornerRadius = 28f)
-                        }
-                    }
-                }
-
-                LabeledSlider("Horizontal Position (X)", cfg.offsetX, -180f..180f, "${cfg.offsetX.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(offsetX = v) }
-                }
-                LabeledSlider("Vertical Position (Y)", cfg.offsetY, 0f..80f, "${cfg.offsetY.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(offsetY = v) }
-                }
-                LabeledSlider("Idle Pill Width", cfg.idleWidth, 72f..190f, "${cfg.idleWidth.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(idleWidth = v) }
-                }
-                LabeledSlider("Idle Pill Height", cfg.idleHeight, 24f..52f, "${cfg.idleHeight.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(idleHeight = v) }
-                }
-                LabeledSlider("Compact Active Width", cfg.compactWidth, 160f..290f, "${cfg.compactWidth.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(compactWidth = v) }
-                }
-                LabeledSlider("Expanded Card Width", cfg.expandedWidth, 280f..400f, "${cfg.expandedWidth.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(expandedWidth = v) }
-                }
-                LabeledSlider("Corner Roundness", cfg.cornerRadius, 12f..40f, "${cfg.cornerRadius.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(cornerRadius = v) }
-                }
-                LabeledSlider("Dual-Bubble Split Gap", cfg.splitBubbleGap, 2f..20f, "${cfg.splitBubbleGap.roundToInt()} dp", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(splitBubbleGap = v) }
-                }
-            }
-
-            // 4. Liquid Glass & Spring Motion Studio
-            GlassCard(title = "Liquid Glass & Motion Physics", icon = Icons.Rounded.AutoAwesome, accent = accent) {
-                Text("Glass Visual Theme", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IslandThemeStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = cfg.themeStyle == style,
-                            onClick = { IslandConfigStore.update(context) { it.copy(themeStyle = style) } },
-                            label = { Text(style.label, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f))
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("Spring Animation Feel", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SpringPhysicsPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = cfg.springPreset == preset,
-                            onClick = { IslandConfigStore.update(context) { it.copy(springPreset = preset) } },
-                            label = { Text(preset.label, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f))
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("Accent Glow Color", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                val swatches = listOf(0xFF38BDF8, 0xFFA855F7, 0xFF34D399, 0xFFF472B6, 0xFFFBBF24, 0xFFFFFFFF)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                    swatches.forEach { hex ->
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(hex))
-                                .border(
-                                    width = if (cfg.accentColorHex == hex) 2.5.dp else 1.dp,
-                                    color = if (cfg.accentColorHex == hex) Color.White else Color.White.copy(alpha = 0.25f),
-                                    shape = CircleShape
-                                )
-                                .clickable { IslandConfigStore.update(context) { it.copy(accentColorHex = hex) } }
-                        )
-                    }
-                }
-
-                LabeledSlider("Glass Specular Glow", cfg.borderGlowIntensity, 0.15f..1f, "${(cfg.borderGlowIntensity * 100).roundToInt()}%", accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(borderGlowIntensity = v) }
-                }
-                ToggleRow("Keep Idle Pill Visible Around Camera", cfg.showIdlePill, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(showIdlePill = v) }
-                }
-                ToggleRow("Tactile Haptic Feedback", cfg.enableHaptics, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableHaptics = v) }
-                }
-            }
-
-            // 5. Action Notch & Gestures
-            GlassCard(title = "Action Notch Gestures", icon = Icons.Rounded.TouchApp, accent = accent) {
-                GesturePicker("Single Tap", cfg.singleTapAction, accent) { a ->
-                    IslandConfigStore.update(context) { it.copy(singleTapAction = a) }
-                }
-                GesturePicker("Double Tap", cfg.doubleTapAction, accent) { a ->
-                    IslandConfigStore.update(context) { it.copy(doubleTapAction = a) }
-                }
-                GesturePicker("Long Press", cfg.longPressAction, accent) { a ->
-                    IslandConfigStore.update(context) { it.copy(longPressAction = a) }
-                }
-                GesturePicker("Swipe Down", cfg.swipeDownAction, accent) { a ->
-                    IslandConfigStore.update(context) { it.copy(swipeDownAction = a) }
-                }
-            }
-
-            // 6. Live Modules & Smart Auto-Hide
-            GlassCard(title = "Modules & Smart Protection", icon = Icons.Rounded.Refresh, accent = accent) {
-                ToggleRow("Music & Beat Waveform Controls", cfg.enableMediaModule, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableMediaModule = v) }
-                }
-                ToggleRow("Notifications & Call Popups", cfg.enableNotificationsModule, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableNotificationsModule = v) }
-                }
-                ToggleRow("Timers & Live Progress Bars", cfg.enableProgressActivities, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableProgressActivities = v) }
-                }
-                ToggleRow("Charging & Low Battery Popups", cfg.enableBatteryModule, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableBatteryModule = v) }
-                }
-                ToggleRow("Bluetooth Headset Alerts", cfg.enableBluetoothModule, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableBluetoothModule = v) }
-                }
-                ToggleRow("Silent / Vibrate / Ring Alerts", cfg.enableRingerModule, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(enableRingerModule = v) }
-                }
-                ToggleRow("Auto-Hide in Landscape Videos/Games", cfg.autoHideInLandscape, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(autoHideInLandscape = v) }
-                }
-                ToggleRow("Auto-Hide on UPI & Banking Apps", cfg.autoHideOnBankingApps, accent) { v ->
-                    IslandConfigStore.update(context) { it.copy(autoHideOnBankingApps = v) }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            FineTuneSlider(
+                label = "Horizontal X Offset",
+                value = settings.offsetXDp,
+                range = -40f..40f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(offsetXDp = v) } }
+            )
+            FineTuneSlider(
+                label = "Top Bezel Y Offset",
+                value = settings.offsetYDp,
+                range = -6f..36f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(offsetYDp = v) } }
+            )
+            FineTuneSlider(
+                label = "Camera Collar Width",
+                value = settings.cameraCollarWidthDp,
+                range = 52f..120f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(cameraCollarWidthDp = v) } }
+            )
+            FineTuneSlider(
+                label = "Camera Collar Height",
+                value = settings.cameraCollarHeightDp,
+                range = 24f..52f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(cameraCollarHeightDp = v) } }
+            )
+            FineTuneSlider(
+                label = "Infinity-V Ear Flare",
+                value = settings.earCurveRadiusDp,
+                range = 0f..26f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(earCurveRadiusDp = v) } }
+            )
+            FineTuneSlider(
+                label = "Extended Pill Width",
+                value = settings.compactPillWidthDp,
+                range = 150f..280f,
+                unit = "dp",
+                onValueChange = { v -> IslandConfig.update { it.copy(compactPillWidthDp = v) } }
+            )
         }
+
+        // Section 3: Pixel Animations & Page Protection
+        GlassCard(title = "3. Live Pixels & Page Protection") {
+            ToggleOption(
+                title = "Animated Dot-Matrix Pixels",
+                subtitle = "Smooth pixel wave on morph, music, calls & transfers",
+                checked = settings.pixelMatrixEnabled,
+                onChecked = { v -> IslandConfig.update { it.copy(pixelMatrixEnabled = v) } }
+            )
+            ToggleOption(
+                title = "Instagram Reels & In-App Audio",
+                subtitle = "Detect audio playback without media notifications",
+                checked = settings.detectInAppAudioReels,
+                onChecked = { v -> IslandConfig.update { it.copy(detectInAppAudioReels = v) } }
+            )
+            ToggleOption(
+                title = "App-Open Pixel Spark",
+                subtitle = "Briefly show active app icon & name on launch",
+                checked = settings.showAppOpenSpark,
+                onChecked = { v -> IslandConfig.update { it.copy(showAppOpenSpark = v) } }
+            )
+            ToggleOption(
+                title = "Auto-Hide in Fullscreen / Games",
+                subtitle = "Hide during landscape games and fullscreen video",
+                checked = settings.autoHideInFullscreen,
+                onChecked = { v ->
+                    IslandConfig.update { it.copy(autoHideInFullscreen = v, autoHideInLandscape = v) }
+                }
+            )
+        }
+
+        // Section 4: Live Animation Preview Triggers
+        GlassCard(title = "4. Test Morph & Pixel Animations") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            IslandStateBus.updateMedia(
+                                MediaActivity(
+                                    packageName = "com.instagram.android",
+                                    title = "Instagram Reels",
+                                    artist = "Live Audio Wave",
+                                    isPlaying = true,
+                                    isInAppAudioOnly = true
+                                )
+                            )
+                            delay(4500L)
+                            IslandStateBus.updateMedia(null)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                ) {
+                    Text("Test Reels", fontSize = 12.sp)
+                }
+
+                Button(
+                    onClick = {
+                        scope.launch {
+                            IslandStateBus.updateCall(
+                                CallActivity(
+                                    phase = CallPhase.RINGING,
+                                    callerName = "Incoming Call"
+                                )
+                            )
+                            delay(2500L)
+                            IslandStateBus.updateCall(
+                                CallActivity(
+                                    phase = CallPhase.ACTIVE,
+                                    callerName = "Voice Call",
+                                    connectedAtElapsedMs = System.currentTimeMillis()
+                                )
+                            )
+                            delay(3500L)
+                            IslandStateBus.updateCall(CallActivity(phase = CallPhase.NONE))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                ) {
+                    Text("Test Call", fontSize = 12.sp)
+                }
+
+                Button(
+                    onClick = {
+                        scope.launch {
+                            for (p in 15..100 step 17) {
+                                IslandStateBus.updateTransfer(
+                                    TransferActivity(
+                                        key = "demo_transfer",
+                                        packageName = context.packageName,
+                                        title = "File Transfer",
+                                        progress = p,
+                                        maxProgress = 100,
+                                        completed = p >= 100
+                                    )
+                                )
+                                delay(450L)
+                            }
+                            delay(1200L)
+                            IslandStateBus.updateTransfer(null)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                ) {
+                    Text("Test Transfer", fontSize = 12.sp)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
 @Composable
 private fun GlassCard(
     title: String,
-    icon: ImageVector,
-    accent: Color,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF131B2E).copy(alpha = 0.9f), Color(0xFF0C1220).copy(alpha = 0.94f))
-                )
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), accent.copy(alpha = 0.25f))),
-                shape
-            )
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF0F172A).copy(alpha = 0.85f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
         content()
     }
 }
 
 @Composable
-private fun PermissionRow(title: String, subtitle: String, granted: Boolean, onClick: () -> Unit) {
+private fun PermissionRow(
+    label: String,
+    granted: Boolean,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.05f))
             .clickable { onClick() }
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-            contentDescription = null,
-            tint = if (granted) Color(0xFF34D399) else Color(0xFFFBBF24),
-            modifier = Modifier.size(22.dp)
+        Text(text = label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(
+            text = if (granted) "ACTIVE" else "ENABLE",
+            color = if (granted) Color(0xFF22C55E) else Color(0xFF38BDF8),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
 
 @Composable
-private fun LabeledSlider(
+private fun FineTuneSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    valueLabel: String,
-    accent: Color,
-    onChange: (Float) -> Unit
+    unit: String,
+    onValueChange: (Float) -> Unit
 ) {
     Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-            Text(valueLabel, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            Text(
+                text = "${value.roundToInt()} $unit",
+                color = Color(0xFF38BDF8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
+            onValueChange = { onValueChange(it.roundToInt().toFloat()) },
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                thumbColor = Color(0xFF38BDF8),
+                activeTrackColor = Color(0xFF0284C7)
             )
         )
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, accent: Color, onToggle: (Boolean) -> Unit) {
+private fun ToggleOption(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(text = title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
+        }
         Switch(
             checked = checked,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(checkedTrackColor = accent)
+            onCheckedChange = onChecked,
+            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
         )
-    }
-}
-
-@Composable
-private fun GesturePicker(
-    gestureName: String,
-    selected: IslandGestureAction,
-    accent: Color,
-    onSelect: (IslandGestureAction) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(gestureName, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IslandGestureAction.entries.forEach { action ->
-                FilterChip(
-                    selected = selected == action,
-                    onClick = { onSelect(action) },
-                    label = { Text(action.label, fontSize = 11.sp) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f))
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoChip(label: String, bg: Color, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = bg),
-        modifier = Modifier.height(34.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-    ) {
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 private fun isAccessibilityEnabled(context: Context): Boolean {
     val expected = ComponentName(context, IslandOverlayService::class.java).flattenToString()
-    val enabled = Settings.Secure.getString(
+    val enabledServices = Settings.Secure.getString(
         context.contentResolver,
         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
     ) ?: return false
     val splitter = TextUtils.SimpleStringSplitter(':')
-    splitter.setString(enabled)
+    splitter.setString(enabledServices)
     while (splitter.hasNext()) {
         if (splitter.next().equals(expected, ignoreCase = true)) return true
     }
@@ -534,12 +522,9 @@ private fun isAccessibilityEnabled(context: Context): Boolean {
 
 private fun isNotificationListenerEnabled(context: Context): Boolean {
     val expected = ComponentName(context, IslandNotificationService::class.java).flattenToString()
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
-    return flat.contains(expected, ignoreCase = true)
-}
-
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    return pm.isIgnoringBatteryOptimizations(context.packageName)
+    val listeners = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners"
+    ) ?: return false
+    return listeners.split(':').any { it.equals(expected, ignoreCase = true) }
 }

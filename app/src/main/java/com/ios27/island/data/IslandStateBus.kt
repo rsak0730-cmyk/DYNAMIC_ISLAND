@@ -1,5 +1,6 @@
 package com.ios27.island.data
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -30,6 +31,24 @@ enum class CallPhase {
     ACTIVE
 }
 
+enum class IslandSlotType {
+    CALL,
+    TIMER,
+    TRANSFER,
+    NOTIFICATION,
+    MEDIA,
+    DEVICE_EVENT,
+    APP_SPARK,
+    MANUAL_HUB
+}
+
+data class MediaTransportCallbacks(
+    val onPlayPause: () -> Unit = {},
+    val onNext: () -> Unit = {},
+    val onPrevious: () -> Unit = {},
+    val onSeekTo: (Long) -> Unit = {}
+)
+
 data class MediaActivity(
     val packageName: String,
     val title: String = "",
@@ -38,7 +57,8 @@ data class MediaActivity(
     val isInAppAudioOnly: Boolean = false,
     val albumArt: ImageBitmap? = null,
     val durationMs: Long = 0L,
-    val positionMs: Long = 0L
+    val positionMs: Long = 0L,
+    val updatedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
 )
 
 data class CallActivity(
@@ -47,6 +67,14 @@ data class CallActivity(
     val packageName: String = "com.samsung.android.dialer",
     val connectedAtElapsedMs: Long = 0L,
     val isVoip: Boolean = false
+)
+
+data class TimerActivity(
+    val key: String,
+    val packageName: String,
+    val label: String,
+    val baseWhenEpochMs: Long,
+    val isCountdown: Boolean = false
 )
 
 data class TransferActivity(
@@ -59,11 +87,18 @@ data class TransferActivity(
     val completed: Boolean = false
 )
 
+data class NotificationActionChip(
+    val label: String,
+    val pendingIntent: PendingIntent
+)
+
 data class NotificationBanner(
     val key: String,
     val packageName: String,
     val title: String,
     val body: String,
+    val actions: List<NotificationActionChip> = emptyList(),
+    val contentIntent: PendingIntent? = null,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -80,6 +115,12 @@ data class DeviceActivityEvent(
     val triggeredAtMs: Long = System.currentTimeMillis()
 )
 
+data class DetectedCutoutDp(
+    val centerOffsetXDp: Float,
+    val widthDp: Float,
+    val heightDp: Float
+)
+
 data class IslandRuntimeState(
     val foregroundPackage: String = "",
     val isLandscape: Boolean = false,
@@ -87,32 +128,59 @@ data class IslandRuntimeState(
     val isExpanded: Boolean = false,
     val isManualExtended: Boolean = false,
     val manualExtendedAtMs: Long = 0L,
+    val isTorchOn: Boolean = false,
+    val swapPrimarySecondary: Boolean = false,
+    val detectedCutout: DetectedCutoutDp? = null,
     val media: MediaActivity? = null,
     val call: CallActivity = CallActivity(),
+    val timer: TimerActivity? = null,
     val transfer: TransferActivity? = null,
     val notification: NotificationBanner? = null,
     val appSpark: AppSparkEvent? = null,
     val deviceEvent: DeviceActivityEvent? = null
 ) {
+    /** Ordered list of active concurrent slots so primary + companion mini pill can run fluidly */
+    val activeSlots: List<IslandSlotType>
+        get() = buildList {
+            if (call.phase != CallPhase.NONE) add(IslandSlotType.CALL)
+            if (notification != null) add(IslandSlotType.NOTIFICATION)
+            if (transfer != null) add(IslandSlotType.TRANSFER)
+            if (timer != null) add(IslandSlotType.TIMER)
+            if (media != null && media.isPlaying) add(IslandSlotType.MEDIA)
+            if (deviceEvent != null) add(IslandSlotType.DEVICE_EVENT)
+            if (appSpark != null) add(IslandSlotType.APP_SPARK)
+            if (isEmpty() && (isManualExtended || isExpanded)) add(IslandSlotType.MANUAL_HUB)
+        }
+
+    val primarySlot: IslandSlotType?
+        get() {
+            val slots = activeSlots
+            if (slots.isEmpty()) return null
+            return if (swapPrimarySecondary && slots.size >= 2) slots[1] else slots[0]
+        }
+
+    val secondarySlot: IslandSlotType?
+        get() {
+            val slots = activeSlots
+            if (slots.size < 2) return null
+            return if (swapPrimarySecondary) slots[0] else slots[1]
+        }
+
     val hasActiveContent: Boolean
-        get() = call.phase != CallPhase.NONE ||
-            (media != null && media.isPlaying) ||
-            transfer != null ||
-            notification != null ||
-            appSpark != null ||
-            deviceEvent != null ||
-            isManualExtended ||
-            isExpanded
+        get() = activeSlots.isNotEmpty() || isExpanded
 
     val activePackageName: String
-        get() = when {
-            call.phase != CallPhase.NONE -> call.packageName
-            notification != null -> notification.packageName
-            transfer != null -> transfer.packageName
-            media != null && media.isPlaying -> media.packageName
-            appSpark != null -> appSpark.packageName
-            else -> foregroundPackage
-        }
+        get() = packageForSlot(primarySlot) ?: foregroundPackage
+
+    fun packageForSlot(slot: IslandSlotType?): String? = when (slot) {
+        IslandSlotType.CALL -> call.packageName
+        IslandSlotType.NOTIFICATION -> notification?.packageName
+        IslandSlotType.TRANSFER -> transfer?.packageName
+        IslandSlotType.TIMER -> timer?.packageName
+        IslandSlotType.MEDIA -> media?.packageName
+        IslandSlotType.APP_SPARK -> appSpark?.packageName
+        else -> foregroundPackage.takeIf { it.isNotBlank() }
+    }
 }
 
 object IslandStateBus {
@@ -131,6 +199,9 @@ object IslandStateBus {
 
     private val _state = MutableStateFlow(IslandRuntimeState())
     val state: StateFlow<IslandRuntimeState> = _state.asStateFlow()
+
+    @Volatile
+    var mediaTransport: MediaTransportCallbacks = MediaTransportCallbacks()
 
     fun onForegroundAppChanged(context: Context, rawPackageName: String?) {
         val pkg = rawPackageName?.trim().orEmpty()
@@ -196,8 +267,29 @@ object IslandStateBus {
         }
     }
 
+    fun toggleSwapSlots() {
+        _state.update {
+            if (it.activeSlots.size >= 2) {
+                it.copy(swapPrimarySecondary = !it.swapPrimarySecondary)
+            } else {
+                it.copy(swapPrimarySecondary = false)
+            }
+        }
+    }
+
+    fun setTorchState(on: Boolean) {
+        _state.update { it.copy(isTorchOn = on) }
+    }
+
+    fun updateDetectedCutout(cutout: DetectedCutoutDp?) {
+        _state.update { it.copy(detectedCutout = cutout) }
+    }
+
     fun updateMedia(media: MediaActivity?) {
-        _state.update { it.copy(media = media) }
+        _state.update {
+            val next = it.copy(media = media)
+            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
+        }
     }
 
     fun updateInAppAudioActive(context: Context, activePackage: String?, isPlaying: Boolean) {
@@ -232,11 +324,24 @@ object IslandStateBus {
     }
 
     fun updateCall(call: CallActivity) {
-        _state.update { it.copy(call = call) }
+        _state.update {
+            val next = it.copy(call = call)
+            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
+        }
+    }
+
+    fun updateTimer(timer: TimerActivity?) {
+        _state.update {
+            val next = it.copy(timer = timer)
+            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
+        }
     }
 
     fun updateTransfer(transfer: TransferActivity?) {
-        _state.update { it.copy(transfer = transfer) }
+        _state.update {
+            val next = it.copy(transfer = transfer)
+            if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
+        }
     }
 
     fun showNotification(banner: NotificationBanner) {
@@ -246,7 +351,8 @@ object IslandStateBus {
     fun dismissNotification(key: String? = null) {
         _state.update { current ->
             if (key == null || current.notification?.key == key) {
-                current.copy(notification = null)
+                val next = current.copy(notification = null)
+                if (next.activeSlots.size < 2) next.copy(swapPrimarySecondary = false) else next
             } else {
                 current
             }

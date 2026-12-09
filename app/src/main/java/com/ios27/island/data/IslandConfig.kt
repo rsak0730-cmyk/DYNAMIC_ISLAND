@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.roundToInt
 
 enum class IslandIdleStyle(val key: String) {
     /** Fuses flush to top bezel hugging the Galaxy A14 5G teardrop camera cutout */
@@ -22,7 +23,7 @@ enum class IslandIdleStyle(val key: String) {
 data class IslandSettings(
     val enabled: Boolean = true,
     val idleStyle: IslandIdleStyle = IslandIdleStyle.CAMERA_ATTACHED,
-    // Position offsets in dp (0f = centered horizontally, 0f = flush to top bezel)
+    // Position offsets in dp
     val offsetXDp: Float = 0f,
     val offsetYDp: Float = 0f,
     // Idle Camera Collar dimensions (calibrated for Samsung Galaxy A14 5G V-notch)
@@ -30,7 +31,7 @@ data class IslandSettings(
     val cameraCollarHeightDp: Float = 34f,
     val earCurveRadiusDp: Float = 14f,
     // Active Extended Pill dimensions
-    val compactPillWidthDp: Float = 196f,
+    val compactPillWidthDp: Float = 204f,
     val compactPillHeightDp: Float = 38f,
     val pillCornerRadiusDp: Float = 22f,
     val activeTopDropDp: Float = 4f,
@@ -39,7 +40,9 @@ data class IslandSettings(
     val pixelGlowStrength: Float = 0.85f,
     val detectInAppAudioReels: Boolean = true,
     val showAppOpenSpark: Boolean = true,
-    val appOpenSparkDurationMs: Long = 800L,
+    val appOpenSparkDurationMs: Long = 850L,
+    val quickHubAutoCollapseMs: Long = 6500L,
+    val notificationBannerMs: Long = 4500L,
     // Page protection rules
     val autoHideInLandscape: Boolean = true,
     val autoHideInFullscreen: Boolean = true,
@@ -65,6 +68,8 @@ object IslandConfig {
     private const val KEY_IN_APP_AUDIO = "detect_in_app_audio"
     private const val KEY_APP_SPARK = "show_app_spark"
     private const val KEY_APP_SPARK_MS = "app_spark_ms"
+    private const val KEY_HUB_COLLAPSE_MS = "hub_collapse_ms"
+    private const val KEY_NOTIF_BANNER_MS = "notif_banner_ms"
     private const val KEY_HIDE_LANDSCAPE = "hide_landscape"
     private const val KEY_HIDE_FULLSCREEN = "hide_fullscreen"
     private const val KEY_SHOW_APP_ICON = "show_app_icon"
@@ -86,7 +91,7 @@ object IslandConfig {
             cameraCollarWidthDp = sp.getFloat(KEY_COLLAR_W, 78f),
             cameraCollarHeightDp = sp.getFloat(KEY_COLLAR_H, 34f),
             earCurveRadiusDp = sp.getFloat(KEY_EAR_RADIUS, 14f),
-            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 196f),
+            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 204f),
             compactPillHeightDp = sp.getFloat(KEY_PILL_H, 38f),
             pillCornerRadiusDp = sp.getFloat(KEY_PILL_CORNER, 22f),
             activeTopDropDp = sp.getFloat(KEY_ACTIVE_DROP, 4f),
@@ -94,7 +99,9 @@ object IslandConfig {
             pixelGlowStrength = sp.getFloat(KEY_PIXEL_GLOW, 0.85f),
             detectInAppAudioReels = sp.getBoolean(KEY_IN_APP_AUDIO, true),
             showAppOpenSpark = sp.getBoolean(KEY_APP_SPARK, true),
-            appOpenSparkDurationMs = sp.getLong(KEY_APP_SPARK_MS, 800L),
+            appOpenSparkDurationMs = sp.getLong(KEY_APP_SPARK_MS, 850L),
+            quickHubAutoCollapseMs = sp.getLong(KEY_HUB_COLLAPSE_MS, 6500L),
+            notificationBannerMs = sp.getLong(KEY_NOTIF_BANNER_MS, 4500L),
             autoHideInLandscape = sp.getBoolean(KEY_HIDE_LANDSCAPE, true),
             autoHideInFullscreen = sp.getBoolean(KEY_HIDE_FULLSCREEN, true),
             showActiveAppIcon = sp.getBoolean(KEY_SHOW_APP_ICON, true)
@@ -109,7 +116,6 @@ object IslandConfig {
         }
     }
 
-    /** Snaps geometry specifically to the Samsung Galaxy A14 5G Infinity-V teardrop cutout */
     fun applyGalaxyA14CameraPreset() {
         update {
             it.copy(
@@ -119,10 +125,22 @@ object IslandConfig {
                 cameraCollarWidthDp = 78f,
                 cameraCollarHeightDp = 34f,
                 earCurveRadiusDp = 14f,
-                compactPillWidthDp = 196f,
+                compactPillWidthDp = 204f,
                 compactPillHeightDp = 38f,
                 pillCornerRadiusDp = 22f,
                 activeTopDropDp = 4f
+            )
+        }
+    }
+
+    fun applyDetectedCutoutDp(centerOffsetXDp: Float, widthDp: Float, heightDp: Float) {
+        update {
+            it.copy(
+                idleStyle = IslandIdleStyle.CAMERA_ATTACHED,
+                offsetXDp = centerOffsetXDp.roundToInt().toFloat().coerceIn(-40f, 40f),
+                offsetYDp = 0f,
+                cameraCollarWidthDp = (widthDp + 14f).roundToInt().toFloat().coerceIn(56f, 120f),
+                cameraCollarHeightDp = (heightDp + 6f).roundToInt().toFloat().coerceIn(26f, 52f)
             )
         }
     }
@@ -145,6 +163,8 @@ object IslandConfig {
             putBoolean(KEY_IN_APP_AUDIO, s.detectInAppAudioReels)
             putBoolean(KEY_APP_SPARK, s.showAppOpenSpark)
             putLong(KEY_APP_SPARK_MS, s.appOpenSparkDurationMs)
+            putLong(KEY_HUB_COLLAPSE_MS, s.quickHubAutoCollapseMs)
+            putLong(KEY_NOTIF_BANNER_MS, s.notificationBannerMs)
             putBoolean(KEY_HIDE_LANDSCAPE, s.autoHideInLandscape)
             putBoolean(KEY_HIDE_FULLSCREEN, s.autoHideInFullscreen)
             putBoolean(KEY_SHOW_APP_ICON, s.showActiveAppIcon)

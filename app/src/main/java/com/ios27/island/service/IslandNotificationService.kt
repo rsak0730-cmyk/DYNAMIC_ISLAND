@@ -14,9 +14,13 @@ import android.service.notification.StatusBarNotification
 import androidx.compose.ui.graphics.asImageBitmap
 import com.ios27.island.data.CallActivity
 import com.ios27.island.data.CallPhase
+import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.MediaActivity
+import com.ios27.island.data.MediaTransportCallbacks
+import com.ios27.island.data.NotificationActionChip
 import com.ios27.island.data.NotificationBanner
+import com.ios27.island.data.TimerActivity
 import com.ios27.island.data.TransferActivity
 
 class IslandNotificationService : NotificationListenerService() {
@@ -58,6 +62,7 @@ class IslandNotificationService : NotificationListenerService() {
         } catch (_: Exception) {
         }
         activeController = null
+        IslandStateBus.mediaTransport = MediaTransportCallbacks()
         super.onListenerDisconnected()
     }
 
@@ -72,6 +77,25 @@ class IslandNotificationService : NotificationListenerService() {
             activeController = chosen
             activeController?.registerCallback(mediaCallback)
         }
+
+        if (chosen != null) {
+            IslandStateBus.mediaTransport = MediaTransportCallbacks(
+                onPlayPause = {
+                    val st = chosen.playbackState?.state
+                    if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                        chosen.transportControls.pause()
+                    } else {
+                        chosen.transportControls.play()
+                    }
+                },
+                onNext = { chosen.transportControls.skipToNext() },
+                onPrevious = { chosen.transportControls.skipToPrevious() },
+                onSeekTo = { posMs -> chosen.transportControls.seekTo(posMs) }
+            )
+        } else {
+            IslandStateBus.mediaTransport = MediaTransportCallbacks()
+        }
+
         pushMediaState(activeController)
     }
 
@@ -120,7 +144,7 @@ class IslandNotificationService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
 
-        // 1. Detect VoIP / Telecom Call Notifications (WhatsApp, Telegram, Phone)
+        // 1. VoIP / Telecom Call Notifications
         if (notification.category == Notification.CATEGORY_CALL) {
             val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
             IslandStateBus.updateCall(
@@ -135,7 +159,7 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        // 2. Detect File Transfers & Downloads via Progress Extras
+        // 2. File Transfers & Downloads via Progress Extras
         val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
@@ -162,23 +186,54 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        // 3. Ignore ongoing media notifications (already handled by MediaSessionManager)
+        // 3. Live Timers, Stopwatches & Voice / Screen Recordings
+        val showChrono = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+        val isCountdown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
+        if ((showChrono || notification.category == Notification.CATEGORY_ALARM) && notification.`when` > 0L) {
+            IslandStateBus.updateTimer(
+                TimerActivity(
+                    key = sbn.key,
+                    packageName = pkg,
+                    label = title.ifEmpty { if (isCountdown) "Timer" else "Recording" },
+                    baseWhenEpochMs = notification.`when`,
+                    isCountdown = isCountdown
+                )
+            )
+            return
+        }
+
+        // 4. Ignore ongoing media notifications (handled by MediaSessionManager)
         if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
         if (title.isEmpty() && text.isEmpty()) return
 
-        // 4. Show transient pill notification without killing background music state
+        // 5. Extract clickable Notification Actions (Mark as Read, Dismiss, etc.)
+        val actionChips = notification.actions
+            ?.mapNotNull { act ->
+                val actTitle = act.title?.toString()?.trim().orEmpty()
+                val pi = act.actionIntent
+                if (actTitle.isNotEmpty() && pi != null) {
+                    NotificationActionChip(label = actTitle, pendingIntent = pi)
+                } else {
+                    null
+                }
+            }
+            ?.take(2)
+            .orEmpty()
+
         IslandStateBus.showNotification(
             NotificationBanner(
                 key = sbn.key,
                 packageName = pkg,
                 title = title,
-                body = text
+                body = text,
+                actions = actionChips,
+                contentIntent = notification.contentIntent
             )
         )
         dismissRunnable?.let { mainHandler.removeCallbacks(it) }
         dismissRunnable = Runnable { IslandStateBus.dismissNotification(sbn.key) }
-        mainHandler.postDelayed(dismissRunnable!!, 4200L)
+        mainHandler.postDelayed(dismissRunnable!!, IslandConfig.settings.value.notificationBannerMs)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -189,6 +244,9 @@ class IslandNotificationService : NotificationListenerService() {
         }
         if (current.transfer?.key == key) {
             IslandStateBus.updateTransfer(null)
+        }
+        if (current.timer?.key == key) {
+            IslandStateBus.updateTimer(null)
         }
         if (sbn.notification?.category == Notification.CATEGORY_CALL && current.call.isVoip) {
             IslandStateBus.updateCall(CallActivity(phase = CallPhase.NONE))

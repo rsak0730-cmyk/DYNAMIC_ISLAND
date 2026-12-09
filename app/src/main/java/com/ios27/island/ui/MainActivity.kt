@@ -18,7 +18,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,6 +86,7 @@ private fun IslandControlCenter() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings by IslandConfig.settings.collectAsState()
+    val runtimeState by IslandStateBus.state.collectAsState()
     val scope = rememberCoroutineScope()
 
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -137,7 +137,6 @@ private fun IslandControlCenter() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -151,7 +150,7 @@ private fun IslandControlCenter() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Galaxy A14 5G • Camera-Attached Morph",
+                    text = "Galaxy A14 5G • Camera-Attached & Dual Pill",
                     color = Color(0xFF38BDF8),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -209,11 +208,26 @@ private fun IslandControlCenter() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = { IslandConfig.applyGalaxyA14CameraPreset() },
+                    onClick = {
+                        val detected = runtimeState.detectedCutout
+                        if (detected != null) {
+                            IslandConfig.applyDetectedCutoutDp(
+                                centerOffsetXDp = detected.centerOffsetXDp,
+                                widthDp = detected.widthDp,
+                                heightDp = detected.heightDp
+                            )
+                        } else {
+                            IslandConfig.applyGalaxyA14CameraPreset()
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
                 ) {
-                    Text("Snap to A14 V-Notch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (runtimeState.detectedCutout != null) "Auto-Detect Cutout" else "Snap A14 V-Notch",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 OutlinedButton(
                     onClick = {
@@ -280,13 +294,22 @@ private fun IslandControlCenter() {
                 unit = "dp",
                 onValueChange = { v -> IslandConfig.update { it.copy(compactPillWidthDp = v) } }
             )
+            FineTuneSlider(
+                label = "Quick Hub Auto-Collapse",
+                value = settings.quickHubAutoCollapseMs / 1000f,
+                range = 2f..15f,
+                unit = "sec",
+                onValueChange = { sec ->
+                    IslandConfig.update { it.copy(quickHubAutoCollapseMs = (sec * 1000f).toLong()) }
+                }
+            )
         }
 
         // Section 3: Pixel Animations & Page Protection
         GlassCard(title = "3. Live Pixels & Page Protection") {
             ToggleOption(
-                title = "Animated Dot-Matrix Pixels",
-                subtitle = "Smooth pixel wave on morph, music, calls & transfers",
+                title = "Batched Dot-Matrix Pixels",
+                subtitle = "90Hz single-pass pixel wave on morph, music, calls & transfers",
                 checked = settings.pixelMatrixEnabled,
                 onChecked = { v -> IslandConfig.update { it.copy(pixelMatrixEnabled = v) } }
             )
@@ -313,7 +336,7 @@ private fun IslandControlCenter() {
         }
 
         // Section 4: Live Animation Preview Triggers
-        GlassCard(title = "4. Test Morph & Pixel Animations") {
+        GlassCard(title = "4. Test Morph, Dual Mini-Pill & Pixels") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -343,13 +366,50 @@ private fun IslandControlCenter() {
                 Button(
                     onClick = {
                         scope.launch {
+                            IslandStateBus.updateMedia(
+                                MediaActivity(
+                                    packageName = "com.spotify.music",
+                                    title = "Midnight Mix",
+                                    artist = "Playing",
+                                    isPlaying = true
+                                )
+                            )
+                            delay(700L)
+                            for (p in 20..100 step 20) {
+                                IslandStateBus.updateTransfer(
+                                    TransferActivity(
+                                        key = "dual_demo",
+                                        packageName = context.packageName,
+                                        title = "APK Sync",
+                                        progress = p,
+                                        maxProgress = 100,
+                                        completed = p >= 100
+                                    )
+                                )
+                                delay(650L)
+                            }
+                            delay(900L)
+                            IslandStateBus.updateTransfer(null)
+                            delay(1500L)
+                            IslandStateBus.updateMedia(null)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                ) {
+                    Text("Dual Pill", fontSize = 12.sp)
+                }
+
+                Button(
+                    onClick = {
+                        scope.launch {
                             IslandStateBus.updateCall(
                                 CallActivity(
                                     phase = CallPhase.RINGING,
                                     callerName = "Incoming Call"
                                 )
                             )
-                            delay(2500L)
+                            delay(2200L)
                             IslandStateBus.updateCall(
                                 CallActivity(
                                     phase = CallPhase.ACTIVE,
@@ -357,7 +417,7 @@ private fun IslandControlCenter() {
                                     connectedAtElapsedMs = System.currentTimeMillis()
                                 )
                             )
-                            delay(3500L)
+                            delay(3200L)
                             IslandStateBus.updateCall(CallActivity(phase = CallPhase.NONE))
                         }
                     },
@@ -365,32 +425,6 @@ private fun IslandControlCenter() {
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
                 ) {
                     Text("Test Call", fontSize = 12.sp)
-                }
-
-                Button(
-                    onClick = {
-                        scope.launch {
-                            for (p in 15..100 step 17) {
-                                IslandStateBus.updateTransfer(
-                                    TransferActivity(
-                                        key = "demo_transfer",
-                                        packageName = context.packageName,
-                                        title = "File Transfer",
-                                        progress = p,
-                                        maxProgress = 100,
-                                        completed = p >= 100
-                                    )
-                                )
-                                delay(450L)
-                            }
-                            delay(1200L)
-                            IslandStateBus.updateTransfer(null)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
-                ) {
-                    Text("Test Transfer", fontSize = 12.sp)
                 }
             }
         }

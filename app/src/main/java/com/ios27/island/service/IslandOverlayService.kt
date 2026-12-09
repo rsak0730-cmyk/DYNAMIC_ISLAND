@@ -9,6 +9,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
@@ -36,6 +38,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ios27.island.data.CallActivity
 import com.ios27.island.data.CallPhase
+import com.ios27.island.data.DetectedCutoutDp
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandIdleStyle
 import com.ios27.island.data.IslandStateBus
@@ -45,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -59,6 +63,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var windowJob: Job? = null
+    private var shrinkDelayJob: Job? = null
 
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
@@ -67,7 +72,17 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private var audioManager: AudioManager? = null
     private var telephonyManager: TelephonyManager? = null
     private var telephonyCallback: TelephonyCallback? = null
+    private var cameraManager: CameraManager? = null
+    private var rearTorchCameraId: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == rearTorchCameraId) {
+                IslandStateBus.setTorchState(enabled)
+            }
+        }
+    }
 
     private val deviceActivityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -135,6 +150,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        cameraManager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        initTorchWatcher()
     }
 
     override fun onServiceConnected() {
@@ -147,6 +164,33 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         registerAudioWatcher()
         registerCallWatcher()
         observeWindowBounds()
+    }
+
+    private fun initTorchWatcher() {
+        val cm = cameraManager ?: return
+        try {
+            rearTorchCameraId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
+            }
+            if (rearTorchCameraId != null) {
+                cm.registerTorchCallback(torchCallback, mainHandler)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun toggleTorch() {
+        val cm = cameraManager ?: return
+        val id = rearTorchCameraId ?: return
+        val next = !IslandStateBus.state.value.isTorchOn
+        try {
+            cm.setTorchMode(id, next)
+            IslandStateBus.setTorchState(next)
+        } catch (_: Exception) {
+        }
     }
 
     private fun attachOverlayWindow() {
@@ -176,6 +220,26 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
             setViewTreeLifecycleOwner(this@IslandOverlayService)
             setViewTreeSavedStateRegistryOwner(this@IslandOverlayService)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setOnApplyWindowInsetsListener { _, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val rect = insets.displayCutout?.boundingRects?.firstOrNull()
+                    if (rect != null && rect.width() > 0 && rect.height() > 0) {
+                        val density = resources.displayMetrics.density
+                        val screenCenterPx = resources.displayMetrics.widthPixels / 2f
+                        val offsetXDp = (rect.exactCenterX() - screenCenterPx) / density
+                        val widthDp = rect.width() / density
+                        val heightDp = rect.height() / density
+                        IslandStateBus.updateDetectedCutout(
+                            DetectedCutoutDp(
+                                centerOffsetXDp = offsetXDp,
+                                widthDp = widthDp,
+                                heightDp = heightDp
+                            )
+                        )
+                    }
+                }
+                insets
+            }
             setContent {
                 DynamicIslandOverlay(
                     onExpandMediaApp = { pkg -> launchPackage(pkg) },
@@ -188,7 +252,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                             performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
                         }
-                    }
+                    },
+                    onToggleTorch = { toggleTorch() }
                 )
             }
         }
@@ -212,6 +277,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     val hiddenByEnv = (cfg.autoHideInLandscape && st.isLandscape) ||
                         (cfg.autoHideInFullscreen && st.isFullscreenImmersive)
                     val shouldHide = !cfg.enabled || hiddenByEnv
+                    val hasMiniPill = st.secondarySlot != null && !st.isExpanded
 
                     val targetWidthDp: Float
                     val targetHeightDp: Float
@@ -223,14 +289,14 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                         }
                         st.isExpanded -> {
                             targetWidthDp = 356f
-                            targetHeightDp = 168f
+                            targetHeightDp = 186f
                         }
                         st.hasActiveContent -> {
-                            targetWidthDp = cfg.compactPillWidthDp + 34f
+                            val miniExtra = if (hasMiniPill) 44f else 0f
+                            targetWidthDp = cfg.compactPillWidthDp + miniExtra + 34f
                             targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 24f
                         }
                         cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED -> {
-                            // Includes invisible tap zones on the left/right sides of the camera ring
                             targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 36f
                             targetHeightDp = cfg.cameraCollarHeightDp + 16f
                         }
@@ -245,17 +311,39 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     val newX = dpToPx(cfg.offsetXDp)
                     val newY = dpToPx(cfg.offsetYDp)
 
-                    if (params.width != newW || params.height != newH || params.x != newX || params.y != newY) {
-                        params.width = newW
-                        params.height = newH
-                        params.x = newX
-                        params.y = newY
-                        try {
-                            windowManager.updateViewLayout(view, params)
-                        } catch (_: Exception) {
+                    val isShrinking = newW < params.width || newH < params.height
+                    shrinkDelayJob?.cancel()
+
+                    if (isShrinking && !shouldHide) {
+                        // Delay window shrink by 320ms so the spring collapse never clips mid-animation
+                        shrinkDelayJob = serviceScope.launch {
+                            delay(320L)
+                            applyWindowParams(view, params, newW, newH, newX, newY)
                         }
+                    } else {
+                        applyWindowParams(view, params, newW, newH, newX, newY)
                     }
                 }
+        }
+    }
+
+    private fun applyWindowParams(
+        view: ComposeView,
+        params: WindowManager.LayoutParams,
+        newW: Int,
+        newH: Int,
+        newX: Int,
+        newY: Int
+    ) {
+        if (params.width != newW || params.height != newH || params.x != newX || params.y != newY) {
+            params.width = newW
+            params.height = newH
+            params.x = newX
+            params.y = newY
+            try {
+                windowManager.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -385,8 +473,10 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
     override fun onDestroy() {
         windowJob?.cancel()
+        shrinkDelayJob?.cancel()
         serviceScope.cancel()
         try {
+            cameraManager?.unregisterTorchCallback(torchCallback)
             unregisterReceiver(deviceActivityReceiver)
             audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

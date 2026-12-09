@@ -8,11 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
-enum class IslandIdleStyle(val key: String) {
-    /** Fuses flush to top bezel hugging the Galaxy A14 5G teardrop camera cutout */
-    CAMERA_ATTACHED("camera_attached"),
-    /** Classic floating rounded capsule below the status bar */
-    FLOATING_PILL("floating_pill");
+enum class IslandIdleStyle(val key: String, val label: String) {
+    CAMERA_ATTACHED("camera_attached", "Camera Collar"),
+    FLOATING_PILL("floating_pill", "Floating Pill");
 
     companion object {
         fun fromKey(key: String?): IslandIdleStyle =
@@ -20,40 +18,83 @@ enum class IslandIdleStyle(val key: String) {
     }
 }
 
+enum class AuraTheme(val key: String, val label: String) {
+    LIQUID_GLASS("liquid_glass", "Liquid Glass"),
+    CYBER_PIXEL("cyber_pixel", "Cyber Pixel"),
+    NEON_RGB("neon_rgb", "Neon RGB"),
+    STEALTH_AMOLED("stealth_amoled", "Stealth AMOLED");
+
+    companion object {
+        fun fromKey(key: String?): AuraTheme =
+            entries.firstOrNull { it.key == key } ?: CYBER_PIXEL
+    }
+}
+
+enum class NotchPetStyle(val key: String, val label: String) {
+    NONE("none", "Off"),
+    CYBER_CAT("cyber_cat", "Cyber Cat"),
+    GHOST("ghost", "Pixel Ghost"),
+    ORB("orb", "Pulse Orb");
+
+    companion object {
+        fun fromKey(key: String?): NotchPetStyle =
+            entries.firstOrNull { it.key == key } ?: CYBER_CAT
+    }
+}
+
+data class SavedTrackItem(
+    val title: String,
+    val artist: String,
+    val sourceApp: String,
+    val savedAtMs: Long = System.currentTimeMillis()
+)
+
 data class IslandSettings(
     val enabled: Boolean = true,
     val idleStyle: IslandIdleStyle = IslandIdleStyle.CAMERA_ATTACHED,
-    // Position offsets in dp
+    val auraTheme: AuraTheme = AuraTheme.CYBER_PIXEL,
+    val autoChromaTint: Boolean = true,
+    val notchPetStyle: NotchPetStyle = NotchPetStyle.CYBER_CAT,
     val offsetXDp: Float = 0f,
     val offsetYDp: Float = 0f,
-    // Idle Camera Collar dimensions (calibrated for Samsung Galaxy A14 5G V-notch)
     val cameraCollarWidthDp: Float = 78f,
     val cameraCollarHeightDp: Float = 34f,
     val earCurveRadiusDp: Float = 14f,
-    // Active Extended Pill dimensions
-    val compactPillWidthDp: Float = 204f,
+    val compactPillWidthDp: Float = 208f,
     val compactPillHeightDp: Float = 38f,
     val pillCornerRadiusDp: Float = 22f,
     val activeTopDropDp: Float = 4f,
-    // Pixel animation & visual behavior
     val pixelMatrixEnabled: Boolean = true,
     val pixelGlowStrength: Float = 0.85f,
+    val realBeatVisualizer: Boolean = true,
     val detectInAppAudioReels: Boolean = true,
+    val smartSwipeSlider: Boolean = true,
+    val mapsNavigationPill: Boolean = true,
+    val smartOtpGrabber: Boolean = true,
+    val privacyRadarEnabled: Boolean = true,
+    val bluetoothBatteryRing: Boolean = true,
+    val gamerHudInLandscape: Boolean = true,
+    val dataBurnGuardEnabled: Boolean = true,
+    val dataSessionLimitMb: Int = 500,
+    val dailyStepGoal: Int = 6000,
+    val upiId: String = "",
+    val mutedPackages: Set<String> = emptySet(),
     val showAppOpenSpark: Boolean = true,
     val appOpenSparkDurationMs: Long = 850L,
-    val quickHubAutoCollapseMs: Long = 6500L,
+    val quickHubAutoCollapseMs: Long = 7000L,
     val notificationBannerMs: Long = 4500L,
-    // Page protection rules
-    val autoHideInLandscape: Boolean = true,
     val autoHideInFullscreen: Boolean = true,
     val showActiveAppIcon: Boolean = true
 )
 
 object IslandConfig {
-    private const val PREFS_NAME = "ios27_island_a14_prefs"
+    private const val PREFS_NAME = "ios27_island_a14_v4"
 
     private const val KEY_ENABLED = "enabled"
     private const val KEY_IDLE_STYLE = "idle_style"
+    private const val KEY_AURA_THEME = "aura_theme"
+    private const val KEY_AUTO_CHROMA = "auto_chroma"
+    private const val KEY_NOTCH_PET = "notch_pet"
     private const val KEY_OFFSET_X = "offset_x_dp"
     private const val KEY_OFFSET_Y = "offset_y_dp"
     private const val KEY_COLLAR_W = "collar_w_dp"
@@ -65,19 +106,34 @@ object IslandConfig {
     private const val KEY_ACTIVE_DROP = "active_top_drop_dp"
     private const val KEY_PIXEL_MATRIX = "pixel_matrix"
     private const val KEY_PIXEL_GLOW = "pixel_glow"
+    private const val KEY_BEAT_VIZ = "beat_viz"
     private const val KEY_IN_APP_AUDIO = "detect_in_app_audio"
+    private const val KEY_SMART_SWIPE = "smart_swipe"
+    private const val KEY_MAPS_PILL = "maps_pill"
+    private const val KEY_SMART_OTP = "smart_otp"
+    private const val KEY_PRIVACY_RADAR = "privacy_radar"
+    private const val KEY_BT_RING = "bt_ring"
+    private const val KEY_GAMER_HUD = "gamer_hud"
+    private const val KEY_DATA_GUARD = "data_guard"
+    private const val KEY_DATA_LIMIT_MB = "data_limit_mb"
+    private const val KEY_STEP_GOAL = "step_goal"
+    private const val KEY_UPI_ID = "upi_id"
+    private const val KEY_MUTED_PKGS = "muted_pkgs"
     private const val KEY_APP_SPARK = "show_app_spark"
     private const val KEY_APP_SPARK_MS = "app_spark_ms"
     private const val KEY_HUB_COLLAPSE_MS = "hub_collapse_ms"
     private const val KEY_NOTIF_BANNER_MS = "notif_banner_ms"
-    private const val KEY_HIDE_LANDSCAPE = "hide_landscape"
     private const val KEY_HIDE_FULLSCREEN = "hide_fullscreen"
     private const val KEY_SHOW_APP_ICON = "show_app_icon"
+    private const val KEY_SAVED_TRACKS = "saved_tracks_blob"
 
     private var prefs: SharedPreferences? = null
 
     private val _settings = MutableStateFlow(IslandSettings())
     val settings: StateFlow<IslandSettings> = _settings.asStateFlow()
+
+    private val _savedTracks = MutableStateFlow<List<SavedTrackItem>>(emptyList())
+    val savedTracks: StateFlow<List<SavedTrackItem>> = _savedTracks.asStateFlow()
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -86,26 +142,41 @@ object IslandConfig {
         _settings.value = IslandSettings(
             enabled = sp.getBoolean(KEY_ENABLED, true),
             idleStyle = IslandIdleStyle.fromKey(sp.getString(KEY_IDLE_STYLE, null)),
+            auraTheme = AuraTheme.fromKey(sp.getString(KEY_AURA_THEME, null)),
+            autoChromaTint = sp.getBoolean(KEY_AUTO_CHROMA, true),
+            notchPetStyle = NotchPetStyle.fromKey(sp.getString(KEY_NOTCH_PET, null)),
             offsetXDp = sp.getFloat(KEY_OFFSET_X, 0f),
             offsetYDp = sp.getFloat(KEY_OFFSET_Y, 0f),
             cameraCollarWidthDp = sp.getFloat(KEY_COLLAR_W, 78f),
             cameraCollarHeightDp = sp.getFloat(KEY_COLLAR_H, 34f),
             earCurveRadiusDp = sp.getFloat(KEY_EAR_RADIUS, 14f),
-            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 204f),
+            compactPillWidthDp = sp.getFloat(KEY_PILL_W, 208f),
             compactPillHeightDp = sp.getFloat(KEY_PILL_H, 38f),
             pillCornerRadiusDp = sp.getFloat(KEY_PILL_CORNER, 22f),
             activeTopDropDp = sp.getFloat(KEY_ACTIVE_DROP, 4f),
             pixelMatrixEnabled = sp.getBoolean(KEY_PIXEL_MATRIX, true),
             pixelGlowStrength = sp.getFloat(KEY_PIXEL_GLOW, 0.85f),
+            realBeatVisualizer = sp.getBoolean(KEY_BEAT_VIZ, true),
             detectInAppAudioReels = sp.getBoolean(KEY_IN_APP_AUDIO, true),
+            smartSwipeSlider = sp.getBoolean(KEY_SMART_SWIPE, true),
+            mapsNavigationPill = sp.getBoolean(KEY_MAPS_PILL, true),
+            smartOtpGrabber = sp.getBoolean(KEY_SMART_OTP, true),
+            privacyRadarEnabled = sp.getBoolean(KEY_PRIVACY_RADAR, true),
+            bluetoothBatteryRing = sp.getBoolean(KEY_BT_RING, true),
+            gamerHudInLandscape = sp.getBoolean(KEY_GAMER_HUD, true),
+            dataBurnGuardEnabled = sp.getBoolean(KEY_DATA_GUARD, true),
+            dataSessionLimitMb = sp.getInt(KEY_DATA_LIMIT_MB, 500),
+            dailyStepGoal = sp.getInt(KEY_STEP_GOAL, 6000),
+            upiId = sp.getString(KEY_UPI_ID, "").orEmpty(),
+            mutedPackages = sp.getStringSet(KEY_MUTED_PKGS, emptySet())?.toSet() ?: emptySet(),
             showAppOpenSpark = sp.getBoolean(KEY_APP_SPARK, true),
             appOpenSparkDurationMs = sp.getLong(KEY_APP_SPARK_MS, 850L),
-            quickHubAutoCollapseMs = sp.getLong(KEY_HUB_COLLAPSE_MS, 6500L),
+            quickHubAutoCollapseMs = sp.getLong(KEY_HUB_COLLAPSE_MS, 7000L),
             notificationBannerMs = sp.getLong(KEY_NOTIF_BANNER_MS, 4500L),
-            autoHideInLandscape = sp.getBoolean(KEY_HIDE_LANDSCAPE, true),
             autoHideInFullscreen = sp.getBoolean(KEY_HIDE_FULLSCREEN, true),
             showActiveAppIcon = sp.getBoolean(KEY_SHOW_APP_ICON, true)
         )
+        _savedTracks.value = loadTracks(sp.getString(KEY_SAVED_TRACKS, null))
     }
 
     fun update(transform: (IslandSettings) -> IslandSettings) {
@@ -114,6 +185,30 @@ object IslandConfig {
             persist(updated)
             updated
         }
+    }
+
+    fun mutePackage(pkg: String) {
+        if (pkg.isBlank()) return
+        update { it.copy(mutedPackages = it.mutedPackages + pkg) }
+    }
+
+    fun clearMutedPackages() {
+        update { it.copy(mutedPackages = emptySet()) }
+    }
+
+    fun saveTrack(title: String, artist: String, sourceApp: String) {
+        if (title.isBlank()) return
+        _savedTracks.update { list ->
+            val deduped = list.filterNot { it.title.equals(title, ignoreCase = true) }
+            val updated = (listOf(SavedTrackItem(title.trim(), artist.trim(), sourceApp)) + deduped).take(25)
+            persistTracks(updated)
+            updated
+        }
+    }
+
+    fun clearSavedTracks() {
+        _savedTracks.value = emptyList()
+        prefs?.edit()?.remove(KEY_SAVED_TRACKS)?.apply()
     }
 
     fun applyGalaxyA14CameraPreset() {
@@ -125,7 +220,7 @@ object IslandConfig {
                 cameraCollarWidthDp = 78f,
                 cameraCollarHeightDp = 34f,
                 earCurveRadiusDp = 14f,
-                compactPillWidthDp = 204f,
+                compactPillWidthDp = 208f,
                 compactPillHeightDp = 38f,
                 pillCornerRadiusDp = 22f,
                 activeTopDropDp = 4f
@@ -149,6 +244,9 @@ object IslandConfig {
         prefs?.edit()?.apply {
             putBoolean(KEY_ENABLED, s.enabled)
             putString(KEY_IDLE_STYLE, s.idleStyle.key)
+            putString(KEY_AURA_THEME, s.auraTheme.key)
+            putBoolean(KEY_AUTO_CHROMA, s.autoChromaTint)
+            putString(KEY_NOTCH_PET, s.notchPetStyle.key)
             putFloat(KEY_OFFSET_X, s.offsetXDp)
             putFloat(KEY_OFFSET_Y, s.offsetYDp)
             putFloat(KEY_COLLAR_W, s.cameraCollarWidthDp)
@@ -160,15 +258,50 @@ object IslandConfig {
             putFloat(KEY_ACTIVE_DROP, s.activeTopDropDp)
             putBoolean(KEY_PIXEL_MATRIX, s.pixelMatrixEnabled)
             putFloat(KEY_PIXEL_GLOW, s.pixelGlowStrength)
+            putBoolean(KEY_BEAT_VIZ, s.realBeatVisualizer)
             putBoolean(KEY_IN_APP_AUDIO, s.detectInAppAudioReels)
+            putBoolean(KEY_SMART_SWIPE, s.smartSwipeSlider)
+            putBoolean(KEY_MAPS_PILL, s.mapsNavigationPill)
+            putBoolean(KEY_SMART_OTP, s.smartOtpGrabber)
+            putBoolean(KEY_PRIVACY_RADAR, s.privacyRadarEnabled)
+            putBoolean(KEY_BT_RING, s.bluetoothBatteryRing)
+            putBoolean(KEY_GAMER_HUD, s.gamerHudInLandscape)
+            putBoolean(KEY_DATA_GUARD, s.dataBurnGuardEnabled)
+            putInt(KEY_DATA_LIMIT_MB, s.dataSessionLimitMb)
+            putInt(KEY_STEP_GOAL, s.dailyStepGoal)
+            putString(KEY_UPI_ID, s.upiId)
+            putStringSet(KEY_MUTED_PKGS, s.mutedPackages)
             putBoolean(KEY_APP_SPARK, s.showAppOpenSpark)
             putLong(KEY_APP_SPARK_MS, s.appOpenSparkDurationMs)
             putLong(KEY_HUB_COLLAPSE_MS, s.quickHubAutoCollapseMs)
             putLong(KEY_NOTIF_BANNER_MS, s.notificationBannerMs)
-            putBoolean(KEY_HIDE_LANDSCAPE, s.autoHideInLandscape)
             putBoolean(KEY_HIDE_FULLSCREEN, s.autoHideInFullscreen)
             putBoolean(KEY_SHOW_APP_ICON, s.showActiveAppIcon)
             apply()
+        }
+    }
+
+    private fun persistTracks(tracks: List<SavedTrackItem>) {
+        val serialized = tracks.joinToString("\n") {
+            "${it.title.replace("|", " ")}|${it.artist.replace("|", " ")}|${it.sourceApp}|${it.savedAtMs}"
+        }
+        prefs?.edit()?.putString(KEY_SAVED_TRACKS, serialized)?.apply()
+    }
+
+    private fun loadTracks(raw: String?): List<SavedTrackItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split('|')
+            if (parts.size >= 3) {
+                SavedTrackItem(
+                    title = parts[0],
+                    artist = parts[1],
+                    sourceApp = parts[2],
+                    savedAtMs = parts.getOrNull(3)?.toLongOrNull() ?: System.currentTimeMillis()
+                )
+            } else {
+                null
+            }
         }
     }
 }

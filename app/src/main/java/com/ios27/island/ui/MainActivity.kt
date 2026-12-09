@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -52,18 +55,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.ios27.island.data.CallActivity
-import com.ios27.island.data.CallPhase
+import com.ios27.island.data.AuraTheme
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandIdleStyle
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.MediaActivity
+import com.ios27.island.data.NotchPetStyle
+import com.ios27.island.data.OtpActivity
 import com.ios27.island.data.TransferActivity
 import com.ios27.island.service.IslandNotificationService
 import com.ios27.island.service.IslandOverlayService
@@ -87,25 +92,19 @@ private fun IslandControlCenter() {
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings by IslandConfig.settings.collectAsState()
     val runtimeState by IslandStateBus.state.collectAsState()
+    val savedTracks by IslandConfig.savedTracks.collectAsState()
     val scope = rememberCoroutineScope()
 
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibility by remember { mutableStateOf(isAccessibilityEnabled(context)) }
     var hasNotifListener by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var hasPhonePerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
+    var hasWriteSettings by remember { mutableStateOf(Settings.System.canWrite(context)) }
+    var hasRuntimePerms by remember { mutableStateOf(areRuntimePermissionsGranted(context)) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        hasPhonePerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_PHONE_STATE
-        ) == PackageManager.PERMISSION_GRANTED
+        hasRuntimePerms = areRuntimePermissionsGranted(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -114,10 +113,8 @@ private fun IslandControlCenter() {
                 hasOverlay = Settings.canDrawOverlays(context)
                 hasAccessibility = isAccessibilityEnabled(context)
                 hasNotifListener = isNotificationListenerEnabled(context)
-                hasPhonePerm = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_PHONE_STATE
-                ) == PackageManager.PERMISSION_GRANTED
+                hasWriteSettings = Settings.System.canWrite(context)
+                hasRuntimePerms = areRuntimePermissionsGranted(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -150,7 +147,7 @@ private fun IslandControlCenter() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Galaxy A14 5G • Camera-Attached & Dual Pill",
+                    text = "Galaxy A14 5G • Compact Suite",
                     color = Color(0xFF38BDF8),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -164,34 +161,54 @@ private fun IslandControlCenter() {
         }
 
         // Section 1: Required Services & Permissions
-        GlassCard(title = "1. System Bridges") {
+        GlassCard(title = "1. System Bridges & Sensors") {
             PermissionRow(
                 label = "Display Over Apps",
                 granted = hasOverlay,
                 onClick = {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:${context.packageName}")
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
                     )
-                    context.startActivity(intent)
                 }
             )
             PermissionRow(
-                label = "Accessibility Overlay & App Tracker",
+                label = "Accessibility Overlay, Scroll & App Tracker",
                 granted = hasAccessibility,
                 onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             )
             PermissionRow(
-                label = "Notification & Media Listener",
+                label = "Notification, Maps, Media & OTP Listener",
                 granted = hasNotifListener,
                 onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             )
             PermissionRow(
-                label = "Call State & Notification Permission",
-                granted = hasPhonePerm,
+                label = "Brightness Swipe Control (Write Settings)",
+                granted = hasWriteSettings,
+                onClick = {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                }
+            )
+            PermissionRow(
+                label = "Calls, Beat Visualizer, Bluetooth & Steps",
+                granted = hasRuntimePerms,
                 onClick = {
                     val perms = buildList {
                         add(Manifest.permission.READ_PHONE_STATE)
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            add(Manifest.permission.ACTIVITY_RECOGNITION)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             add(Manifest.permission.POST_NOTIFICATIONS)
                         }
@@ -201,8 +218,54 @@ private fun IslandControlCenter() {
             )
         }
 
-        // Section 2: Galaxy A14 5G Camera Fit & Position Calibration
-        GlassCard(title = "2. Galaxy A14 5G Camera Fit & Position") {
+        // Section 2: Aura Skins & 8-Bit Notch Pet
+        GlassCard(title = "2. Aura Theme & 8-Bit Notch Pet") {
+            Text(text = "Aura Visual Skin", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AuraTheme.entries.forEach { theme ->
+                    SelectChip(
+                        label = theme.label,
+                        selected = settings.auraTheme == theme,
+                        modifier = Modifier.weight(1f),
+                        onClick = { IslandConfig.update { it.copy(auraTheme = theme) } }
+                    )
+                }
+            }
+
+            Text(text = "Idle Notch Pet", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                NotchPetStyle.entries.forEach { pet ->
+                    SelectChip(
+                        label = pet.label,
+                        selected = settings.notchPetStyle == pet,
+                        modifier = Modifier.weight(1f),
+                        onClick = { IslandConfig.update { it.copy(notchPetStyle = pet) } }
+                    )
+                }
+            }
+
+            ToggleOption(
+                title = "Auto-Chroma App Tinting",
+                subtitle = "Tint pixels & glow to the active app's brand color",
+                checked = settings.autoChromaTint,
+                onChecked = { v -> IslandConfig.update { it.copy(autoChromaTint = v) } }
+            )
+            ToggleOption(
+                title = "Real Beat FFT Visualizer",
+                subtitle = "Pulse equalizer bars to live music & Reels bass",
+                checked = settings.realBeatVisualizer,
+                onChecked = { v -> IslandConfig.update { it.copy(realBeatVisualizer = v) } }
+            )
+        }
+
+        // Section 3: Galaxy A14 5G Camera Fit & Position Calibration
+        GlassCard(title = "3. Galaxy A14 5G Camera Fit & Position") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -241,11 +304,7 @@ private fun IslandControlCenter() {
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (settings.idleStyle == IslandIdleStyle.CAMERA_ATTACHED) {
-                            "Mode: Camera Collar"
-                        } else {
-                            "Mode: Floating Pill"
-                        },
+                        text = "Mode: ${settings.idleStyle.label}",
                         color = Color.White,
                         fontSize = 12.sp
                     )
@@ -258,13 +317,6 @@ private fun IslandControlCenter() {
                 range = -40f..40f,
                 unit = "dp",
                 onValueChange = { v -> IslandConfig.update { it.copy(offsetXDp = v) } }
-            )
-            FineTuneSlider(
-                label = "Top Bezel Y Offset",
-                value = settings.offsetYDp,
-                range = -6f..36f,
-                unit = "dp",
-                onValueChange = { v -> IslandConfig.update { it.copy(offsetYDp = v) } }
             )
             FineTuneSlider(
                 label = "Camera Collar Width",
@@ -290,53 +342,157 @@ private fun IslandControlCenter() {
             FineTuneSlider(
                 label = "Extended Pill Width",
                 value = settings.compactPillWidthDp,
-                range = 150f..280f,
+                range = 160f..280f,
                 unit = "dp",
                 onValueChange = { v -> IslandConfig.update { it.copy(compactPillWidthDp = v) } }
             )
+        }
+
+        // Section 4: Smart Compact Utilities & Guards
+        GlassCard(title = "4. Smart Gestures, Maps & Guards") {
+            ToggleOption(
+                title = "Smart Swipe (Volume / Brightness)",
+                subtitle = "Swipe pill horizontally for Volume (audio) or Brightness (idle)",
+                checked = settings.smartSwipeSlider,
+                onChecked = { v -> IslandConfig.update { it.copy(smartSwipeSlider = v) } }
+            )
+            ToggleOption(
+                title = "Google Maps Turn-by-Turn Pill",
+                subtitle = "Show live turn distance & street inside the pill",
+                checked = settings.mapsNavigationPill,
+                onChecked = { v -> IslandConfig.update { it.copy(mapsNavigationPill = v) } }
+            )
+            ToggleOption(
+                title = "Smart OTP Auto-Grabber",
+                subtitle = "Pop out 4–6 digit login codes with 1-tap Copy",
+                checked = settings.smartOtpGrabber,
+                onChecked = { v -> IslandConfig.update { it.copy(smartOtpGrabber = v) } }
+            )
+            ToggleOption(
+                title = "Privacy Dot+ (Mic & Camera Radar)",
+                subtitle = "Alert when any app accesses microphone or camera",
+                checked = settings.privacyRadarEnabled,
+                onChecked = { v -> IslandConfig.update { it.copy(privacyRadarEnabled = v) } }
+            )
+            ToggleOption(
+                title = "Bluetooth Buds Battery Ring",
+                subtitle = "Show connected headset/watch battery in mini pill",
+                checked = settings.bluetoothBatteryRing,
+                onChecked = { v -> IslandConfig.update { it.copy(bluetoothBatteryRing = v) } }
+            )
+            ToggleOption(
+                title = "Landscape Gamer HUD Micro-Badge",
+                subtitle = "Show °C temp, KB/s speed & DND shield in games",
+                checked = settings.gamerHudInLandscape,
+                onChecked = { v -> IslandConfig.update { it.copy(gamerHudInLandscape = v) } }
+            )
+            ToggleOption(
+                title = "Mobile Data Burn Guard",
+                subtitle = "Alert when session mobile data passes threshold",
+                checked = settings.dataBurnGuardEnabled,
+                onChecked = { v -> IslandConfig.update { it.copy(dataBurnGuardEnabled = v) } }
+            )
             FineTuneSlider(
-                label = "Quick Hub Auto-Collapse",
-                value = settings.quickHubAutoCollapseMs / 1000f,
-                range = 2f..15f,
-                unit = "sec",
-                onValueChange = { sec ->
-                    IslandConfig.update { it.copy(quickHubAutoCollapseMs = (sec * 1000f).toLong()) }
-                }
+                label = "Data Alert Threshold",
+                value = settings.dataSessionLimitMb.toFloat(),
+                range = 100f..2000f,
+                unit = "MB",
+                onValueChange = { v -> IslandConfig.update { it.copy(dataSessionLimitMb = v.roundToInt()) } }
             )
+            OutlinedTextField(
+                value = settings.upiId,
+                onValueChange = { v -> IslandConfig.update { it.copy(upiId = v.trim()) } },
+                label = { Text("Your UPI ID (for Pay Pocket)", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(0xFF38BDF8),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                    focusedLabelColor = Color(0xFF38BDF8),
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
+                )
+            )
+            if (settings.mutedPackages.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { IslandConfig.clearMutedPackages() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Unmute ${settings.mutedPackages.size} Muted App(s)",
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
+                }
+            }
         }
 
-        // Section 3: Pixel Animations & Page Protection
-        GlassCard(title = "3. Live Pixels & Page Protection") {
-            ToggleOption(
-                title = "Batched Dot-Matrix Pixels",
-                subtitle = "90Hz single-pass pixel wave on morph, music, calls & transfers",
-                checked = settings.pixelMatrixEnabled,
-                onChecked = { v -> IslandConfig.update { it.copy(pixelMatrixEnabled = v) } }
-            )
-            ToggleOption(
-                title = "Instagram Reels & In-App Audio",
-                subtitle = "Detect audio playback without media notifications",
-                checked = settings.detectInAppAudioReels,
-                onChecked = { v -> IslandConfig.update { it.copy(detectInAppAudioReels = v) } }
-            )
-            ToggleOption(
-                title = "App-Open Pixel Spark",
-                subtitle = "Briefly show active app icon & name on launch",
-                checked = settings.showAppOpenSpark,
-                onChecked = { v -> IslandConfig.update { it.copy(showAppOpenSpark = v) } }
-            )
-            ToggleOption(
-                title = "Auto-Hide in Fullscreen / Games",
-                subtitle = "Hide during landscape games and fullscreen video",
-                checked = settings.autoHideInFullscreen,
-                onChecked = { v ->
-                    IslandConfig.update { it.copy(autoHideInFullscreen = v, autoHideInLandscape = v) }
+        // Section 5: Saved Tracks History
+        GlassCard(title = "5. Saved Tracks (${savedTracks.size})") {
+            if (savedTracks.isEmpty()) {
+                Text(
+                    text = "Tap 'Save' on any expanded music pill to bookmark tracks here.",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 12.sp
+                )
+            } else {
+                savedTracks.take(5).forEach { track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .clickable {
+                                val query = Uri.encode("${track.title} ${track.artist}")
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://www.youtube.com/results?search_query=$query")
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (track.artist.isNotBlank()) {
+                                Text(
+                                    text = track.artist,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Text(
+                            text = "YouTube",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
-            )
+                OutlinedButton(
+                    onClick = { IslandConfig.clearSavedTracks() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Clear Saved Tracks", color = Color.White, fontSize = 12.sp)
+                }
+            }
         }
 
-        // Section 4: Live Animation Preview Triggers
-        GlassCard(title = "4. Test Morph, Dual Mini-Pill & Pixels") {
+        // Section 6: Live Preview Triggers
+        GlassCard(title = "6. Live Test Triggers") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -344,23 +500,19 @@ private fun IslandControlCenter() {
                 Button(
                     onClick = {
                         scope.launch {
-                            IslandStateBus.updateMedia(
-                                MediaActivity(
-                                    packageName = "com.instagram.android",
-                                    title = "Instagram Reels",
-                                    artist = "Live Audio Wave",
-                                    isPlaying = true,
-                                    isInAppAudioOnly = true
+                            IslandStateBus.triggerOtp(
+                                OtpActivity(
+                                    code = "849210",
+                                    sender = "Login OTP",
+                                    packageName = context.packageName
                                 )
                             )
-                            delay(4500L)
-                            IslandStateBus.updateMedia(null)
                         }
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
                 ) {
-                    Text("Test Reels", fontSize = 12.sp)
+                    Text("Test OTP", fontSize = 12.sp)
                 }
 
                 Button(
@@ -369,13 +521,13 @@ private fun IslandControlCenter() {
                             IslandStateBus.updateMedia(
                                 MediaActivity(
                                     packageName = "com.spotify.music",
-                                    title = "Midnight Mix",
-                                    artist = "Playing",
+                                    title = "Starboy (Live)",
+                                    artist = "The Weeknd",
                                     isPlaying = true
                                 )
                             )
-                            delay(700L)
-                            for (p in 20..100 step 20) {
+                            delay(600L)
+                            for (p in 25..100 step 25) {
                                 IslandStateBus.updateTransfer(
                                     TransferActivity(
                                         key = "dual_demo",
@@ -402,29 +554,12 @@ private fun IslandControlCenter() {
 
                 Button(
                     onClick = {
-                        scope.launch {
-                            IslandStateBus.updateCall(
-                                CallActivity(
-                                    phase = CallPhase.RINGING,
-                                    callerName = "Incoming Call"
-                                )
-                            )
-                            delay(2200L)
-                            IslandStateBus.updateCall(
-                                CallActivity(
-                                    phase = CallPhase.ACTIVE,
-                                    callerName = "Voice Call",
-                                    connectedAtElapsedMs = System.currentTimeMillis()
-                                )
-                            )
-                            delay(3200L)
-                            IslandStateBus.updateCall(CallActivity(phase = CallPhase.NONE))
-                        }
+                        IslandStateBus.triggerBluetoothConnected("Galaxy Buds", 88)
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
                 ) {
-                    Text("Test Call", fontSize = 12.sp)
+                    Text("Test Buds", fontSize = 12.sp)
                 }
             }
         }
@@ -454,6 +589,32 @@ private fun GlassCard(
             fontWeight = FontWeight.Bold
         )
         content()
+    }
+}
+
+@Composable
+private fun SelectChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color(0xFF0284C7) else Color.White.copy(alpha = 0.07f))
+            .clickable { onClick() }
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -538,6 +699,14 @@ private fun ToggleOption(
             colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0284C7))
         )
     }
+}
+
+private fun areRuntimePermissionsGranted(context: Context): Boolean {
+    val phoneOk = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+        PackageManager.PERMISSION_GRANTED
+    val audioOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    return phoneOk && audioOk
 }
 
 private fun isAccessibilityEnabled(context: Context): Boolean {

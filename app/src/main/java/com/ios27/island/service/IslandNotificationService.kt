@@ -18,8 +18,10 @@ import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.MediaActivity
 import com.ios27.island.data.MediaTransportCallbacks
+import com.ios27.island.data.NavigationActivity
 import com.ios27.island.data.NotificationActionChip
 import com.ios27.island.data.NotificationBanner
+import com.ios27.island.data.OtpActivity
 import com.ios27.island.data.TimerActivity
 import com.ios27.island.data.TransferActivity
 
@@ -29,6 +31,12 @@ class IslandNotificationService : NotificationListenerService() {
     private var activeController: MediaController? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var dismissRunnable: Runnable? = null
+
+    private val otpKeywordRegex = Regex(
+        pattern = "\\b(otp|code|verification|verify|pin|passcode|login|auth)\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val otpDigitsRegex = Regex("\\b\\d{4,6}\\b")
 
     private val sessionListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
         bindPrimaryMediaController(controllers)
@@ -139,12 +147,32 @@ class IslandNotificationService : NotificationListenerService() {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
+        if (pkg in IslandConfig.settings.value.mutedPackages) return
 
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val fullBody = bigText.ifEmpty { text }
 
-        // 1. VoIP / Telecom Call Notifications
+        // 1. Google Maps Turn-by-Turn Navigation Pill
+        if (IslandConfig.settings.value.mapsNavigationPill &&
+            pkg == "com.google.android.apps.maps" &&
+            (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
+            (title.isNotEmpty() || fullBody.isNotEmpty())
+        ) {
+            IslandStateBus.updateNavigation(
+                NavigationActivity(
+                    key = sbn.key,
+                    packageName = pkg,
+                    distanceText = title.ifEmpty { "Maps" },
+                    instructionText = fullBody.ifEmpty { "Navigating" }
+                )
+            )
+            return
+        }
+
+        // 2. VoIP / Telecom Call Notifications
         if (notification.category == Notification.CATEGORY_CALL) {
             val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
             IslandStateBus.updateCall(
@@ -159,11 +187,33 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        // 2. File Transfers & Downloads via Progress Extras
+        // 3. Smart OTP Auto-Grabber
+        if (IslandConfig.settings.value.smartOtpGrabber && fullBody.isNotEmpty()) {
+            val combined = "$title $fullBody"
+            if (otpKeywordRegex.containsMatchIn(combined)) {
+                val otpCode = otpDigitsRegex.find(fullBody)?.value
+                    ?: otpDigitsRegex.find(title)?.value
+                if (!otpCode.isNullOrEmpty()) {
+                    val senderLabel = title.ifEmpty {
+                        IslandStateBus.getOrLoadAppVisual(this, pkg).appLabel
+                    }
+                    IslandStateBus.triggerOtp(
+                        OtpActivity(
+                            code = otpCode,
+                            sender = senderLabel,
+                            packageName = pkg
+                        )
+                    )
+                    return
+                }
+            }
+        }
+
+        // 4. File Transfers & Downloads via Progress Extras
         val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        if (max > 0 && progress >= 0 || indeterminate) {
+        if ((max > 0 && progress >= 0) || indeterminate) {
             val done = max > 0 && progress >= max
             IslandStateBus.updateTransfer(
                 TransferActivity(
@@ -186,7 +236,7 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        // 3. Live Timers, Stopwatches & Voice / Screen Recordings
+        // 5. Live Timers, Stopwatches & Voice / Screen Recordings
         val showChrono = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isCountdown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
         if ((showChrono || notification.category == Notification.CATEGORY_ALARM) && notification.`when` > 0L) {
@@ -202,12 +252,12 @@ class IslandNotificationService : NotificationListenerService() {
             return
         }
 
-        // 4. Ignore ongoing media notifications (handled by MediaSessionManager)
+        // 6. Ignore ongoing media notifications
         if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
-        if (title.isEmpty() && text.isEmpty()) return
+        if (title.isEmpty() && fullBody.isEmpty()) return
 
-        // 5. Extract clickable Notification Actions (Mark as Read, Dismiss, etc.)
+        // 7. Extract clickable Notification Actions
         val actionChips = notification.actions
             ?.mapNotNull { act ->
                 val actTitle = act.title?.toString()?.trim().orEmpty()
@@ -226,7 +276,7 @@ class IslandNotificationService : NotificationListenerService() {
                 key = sbn.key,
                 packageName = pkg,
                 title = title,
-                body = text,
+                body = fullBody,
                 actions = actionChips,
                 contentIntent = notification.contentIntent
             )
@@ -241,6 +291,9 @@ class IslandNotificationService : NotificationListenerService() {
         val current = IslandStateBus.state.value
         if (current.notification?.key == key) {
             IslandStateBus.dismissNotification(key)
+        }
+        if (current.navigation?.key == key) {
+            IslandStateBus.updateNavigation(null)
         }
         if (current.transfer?.key == key) {
             IslandStateBus.updateTransfer(null)

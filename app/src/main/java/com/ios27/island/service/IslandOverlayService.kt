@@ -2,6 +2,7 @@ package com.ios27.island.service
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,21 +10,32 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.AudioRecordingConfiguration
+import android.media.audiofx.Visualizer
+import android.net.TrafficStats
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -38,6 +50,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ios27.island.data.CallActivity
 import com.ios27.island.data.CallPhase
+import com.ios27.island.data.DataBurnActivity
 import com.ios27.island.data.DetectedCutoutDp
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandIdleStyle
@@ -50,10 +63,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateRegistryOwner {
+class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateRegistryOwner, SensorEventListener {
 
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
@@ -64,6 +79,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var windowJob: Job? = null
     private var shrinkDelayJob: Job? = null
+    private var telemetryJob: Job? = null
 
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
@@ -73,7 +89,18 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private var telephonyManager: TelephonyManager? = null
     private var telephonyCallback: TelephonyCallback? = null
     private var cameraManager: CameraManager? = null
+    private var sensorManager: SensorManager? = null
     private var rearTorchCameraId: String? = null
+    private var visualizer: Visualizer? = null
+
+    private var isCameraInUseByApp = false
+    private var isMicInUseByApp = false
+    private var baselineSteps = -1f
+    private var baselineMobileBytes = -1L
+    private var lastTotalBytes = -1L
+    private var lastTrafficCheckMs = 0L
+    private var dataAlertTriggeredForSession = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val torchCallback = object : CameraManager.TorchCallback() {
@@ -84,37 +111,63 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         }
     }
 
+    private val cameraAvailabilityCallback = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraUnavailable(cameraId: String) {
+            isCameraInUseByApp = true
+            IslandStateBus.updatePrivacyRadar(cameraActive = true, micActive = isMicInUseByApp)
+        }
+
+        override fun onCameraAvailable(cameraId: String) {
+            isCameraInUseByApp = false
+            IslandStateBus.updatePrivacyRadar(cameraActive = false, micActive = isMicInUseByApp)
+        }
+    }
+
+    private val audioRecordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+            isMicInUseByApp = !configs.isNullOrEmpty()
+            IslandStateBus.updatePrivacyRadar(cameraActive = isCameraInUseByApp, micActive = isMicInUseByApp)
+        }
+    }
+
     private val deviceActivityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     val pct = readBatteryPercent()
-                    IslandStateBus.triggerDeviceEvent(
-                        title = "Charging",
-                        subtitle = "$pct% Battery",
-                        accentColor = Color(0xFF22C55E)
-                    )
+                    IslandStateBus.triggerDeviceEvent("Charging", "$pct% Battery", Color(0xFF22C55E))
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
                     val pct = readBatteryPercent()
-                    IslandStateBus.triggerDeviceEvent(
-                        title = "Unplugged",
-                        subtitle = "$pct% Remaining",
-                        accentColor = Color(0xFFF59E0B)
-                    )
+                    IslandStateBus.triggerDeviceEvent("Unplugged", "$pct% Remaining", Color(0xFFF59E0B))
                 }
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                     val mode = audioManager?.ringerMode ?: return
+                    IslandStateBus.setRingerSilent(mode == AudioManager.RINGER_MODE_SILENT)
                     val (label, color) = when (mode) {
                         AudioManager.RINGER_MODE_SILENT -> "Silent Mode" to Color(0xFFEF4444)
                         AudioManager.RINGER_MODE_VIBRATE -> "Vibrate Mode" to Color(0xFFA855F7)
                         else -> "Ring Mode" to Color(0xFF38BDF8)
                     }
-                    IslandStateBus.triggerDeviceEvent(
-                        title = label,
-                        subtitle = "Sound Profile",
-                        accentColor = color
-                    )
+                    IslandStateBus.triggerDeviceEvent(label, "Sound Profile", color)
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" -> {
+                    if (!IslandConfig.settings.value.bluetoothBatteryRing) return
+                    val device: BluetoothDevice? =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        }
+                    val batLevel = intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
+                    val devName = try {
+                        device?.name
+                    } catch (_: SecurityException) {
+                        null
+                    } ?: "Bluetooth Audio"
+                    IslandStateBus.triggerBluetoothConnected(deviceName = devName, batteryPercent = batLevel)
                 }
             }
         }
@@ -122,21 +175,23 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            if (!IslandConfig.settings.value.detectInAppAudioReels) return
-
             val hasMediaUsage = configs?.any { cfg ->
                 val usage = cfg.audioAttributes.usage
                 usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
             } == true
 
             mainHandler.postDelayed({
-                val isOutputtingAudio = hasMediaUsage && (audioManager?.isMusicActive == true)
-                val currentPkg = IslandStateBus.state.value.foregroundPackage
-                IslandStateBus.updateInAppAudioActive(
-                    context = this@IslandOverlayService,
-                    activePackage = currentPkg,
-                    isPlaying = isOutputtingAudio
-                )
+                val isOutputtingAudio = audioManager?.isMusicActive == true
+                updateVisualizerState(isOutputtingAudio)
+
+                if (IslandConfig.settings.value.detectInAppAudioReels) {
+                    val currentPkg = IslandStateBus.state.value.foregroundPackage
+                    IslandStateBus.updateInAppAudioActive(
+                        context = this@IslandOverlayService,
+                        activePackage = currentPkg,
+                        isPlaying = hasMediaUsage && isOutputtingAudio
+                    )
+                }
             }, 120L)
         }
     }
@@ -151,7 +206,10 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-        initTorchWatcher()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+
+        initTorchAndPrivacyWatchers()
+        initStepSensor()
     }
 
     override fun onServiceConnected() {
@@ -164,9 +222,10 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         registerAudioWatcher()
         registerCallWatcher()
         observeWindowBounds()
+        startTelemetryLoop()
     }
 
-    private fun initTorchWatcher() {
+    private fun initTorchAndPrivacyWatchers() {
         val cm = cameraManager ?: return
         try {
             rearTorchCameraId = cm.cameraIdList.firstOrNull { id ->
@@ -178,8 +237,183 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
             if (rearTorchCameraId != null) {
                 cm.registerTorchCallback(torchCallback, mainHandler)
             }
+            cm.registerAvailabilityCallback(cameraAvailabilityCallback, mainHandler)
         } catch (_: Exception) {
         }
+    }
+
+    private fun initStepSensor() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return
+        try {
+            sensorManager?.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_STEP_COUNTER) {
+            val total = event.values.firstOrNull() ?: return
+            if (baselineSteps < 0f) baselineSteps = total
+            val delta = (total - baselineSteps).roundToInt().coerceAtLeast(0)
+            IslandStateBus.updateSessionSteps(delta)
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun updateVisualizerState(active: Boolean) {
+        if (!active || !IslandConfig.settings.value.realBeatVisualizer) {
+            releaseVisualizer()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (visualizer != null) return
+
+        try {
+            visualizer = Visualizer(0).apply {
+                captureSize = Visualizer.getCaptureSizeRange()[0]
+                setDataCaptureListener(
+                    object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, s: Int) = Unit
+                        override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, s: Int) {
+                            if (fft == null || fft.size < 16) return
+                            val bands = FloatArray(5)
+                            for (b in 0 until 5) {
+                                val idx = (b + 1) * 2
+                                if (idx + 1 < fft.size) {
+                                    val mag = hypot(fft[idx].toFloat(), fft[idx + 1].toFloat()) / 64f
+                                    bands[b] = (0.20f + mag).coerceIn(0.20f, 1.0f)
+                                } else {
+                                    bands[b] = 0.25f
+                                }
+                            }
+                            IslandStateBus.updateBeatBands(bands.toList())
+                        }
+                    },
+                    Visualizer.getMaxCaptureRate() / 2,
+                    false,
+                    true
+                )
+                enabled = true
+            }
+        } catch (_: Throwable) {
+            releaseVisualizer()
+        }
+    }
+
+    private fun releaseVisualizer() {
+        try {
+            visualizer?.enabled = false
+            visualizer?.release()
+        } catch (_: Exception) {
+        }
+        visualizer = null
+    }
+
+    private fun startTelemetryLoop() {
+        telemetryJob?.cancel()
+        baselineMobileBytes = (TrafficStats.getMobileRxBytes() + TrafficStats.getMobileTxBytes()).coerceAtLeast(0L)
+        lastTotalBytes = (TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()).coerceAtLeast(0L)
+        lastTrafficCheckMs = System.currentTimeMillis()
+
+        telemetryJob = serviceScope.launch {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            while (isActive) {
+                delay(2000L)
+                if (powerManager?.isInteractive == false) continue
+
+                val nowMs = System.currentTimeMillis()
+                val curTotal = (TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()).coerceAtLeast(0L)
+                val dtSec = ((nowMs - lastTrafficCheckMs) / 1000f).coerceAtLeast(0.5f)
+                val speedKbps = (((curTotal - lastTotalBytes).coerceAtLeast(0L) / 1024f) / dtSec).roundToInt()
+                lastTotalBytes = curTotal
+                lastTrafficCheckMs = nowMs
+
+                val tempC = readBatteryTempCelsius()
+                IslandStateBus.updateLiveTelemetry(netSpeedKbps = speedKbps, tempCelsius = tempC)
+
+                if (IslandConfig.settings.value.dataBurnGuardEnabled && baselineMobileBytes >= 0L) {
+                    val curMobile = (TrafficStats.getMobileRxBytes() + TrafficStats.getMobileTxBytes()).coerceAtLeast(0L)
+                    val usedMb = ((curMobile - baselineMobileBytes).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+                    val limitMb = IslandConfig.settings.value.dataSessionLimitMb
+                    if (usedMb >= limitMb && !dataAlertTriggeredForSession) {
+                        dataAlertTriggeredForSession = true
+                        IslandStateBus.updateDataAlert(
+                            DataBurnActivity(sessionUsedMb = usedMb, speedKbps = speedKbps)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Context-aware horizontal swipe: adjusts Media Volume if audio is playing, else Screen Brightness */
+    private fun handleSmartHorizontalSwipe(deltaFraction: Float) {
+        if (!IslandConfig.settings.value.smartSwipeSlider) return
+        val am = audioManager ?: return
+        val isAudioActive = IslandStateBus.state.value.media?.isPlaying == true || am.isMusicActive
+
+        if (isAudioActive) {
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val targetVol = ((curVol.toFloat() / maxVol + deltaFraction) * maxVol)
+                .roundToInt()
+                .coerceIn(0, maxVol)
+            if (targetVol != curVol) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+            }
+            IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
+        } else {
+            if (Settings.System.canWrite(this)) {
+                val curBright = Settings.System.getInt(
+                    contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    128
+                )
+                val nextBright = (curBright + (deltaFraction * 255f).roundToInt()).coerceIn(10, 255)
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, nextBright)
+                IslandStateBus.showSwipeHud(isVolume = false, fraction = nextBright / 255f)
+            } else {
+                // Fallback to media volume if WRITE_SETTINGS is not granted yet
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val targetVol = ((curVol.toFloat() / maxVol + deltaFraction) * maxVol)
+                    .roundToInt()
+                    .coerceIn(0, maxVol)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                IslandStateBus.showSwipeHud(isVolume = true, fraction = targetVol.toFloat() / maxVol)
+            }
+        }
+    }
+
+    /** Scrolls the active feed back toward the top via AccessibilityNodeInfo */
+    private fun scrollActiveFeedToTop() {
+        val root = rootInActiveWindow ?: return
+        scrollNodeBackward(root, depth = 0)
+    }
+
+    private fun scrollNodeBackward(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+        if (node == null || depth > 8) return false
+        if (node.isScrollable) {
+            repeat(3) {
+                node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            }
+            return true
+        }
+        for (i in 0 until node.childCount) {
+            if (scrollNodeBackward(node.getChild(i), depth + 1)) return true
+        }
+        return false
     }
 
     private fun toggleTorch() {
@@ -253,7 +487,21 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
                         }
                     },
-                    onToggleTorch = { toggleTorch() }
+                    onToggleTorch = { toggleTorch() },
+                    onOpenUpiScanner = { launchUpiScanner() },
+                    onOpenSongSearch = { launchSongSearch() },
+                    onOpenDataSettings = {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        } catch (_: Exception) {
+                        }
+                    },
+                    onSmartHorizontalSwipe = { delta -> handleSmartHorizontalSwipe(delta) },
+                    onScrollToTop = { scrollActiveFeedToTop() }
                 )
             }
         }
@@ -274,8 +522,9 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     val view = composeView ?: return@collect
                     val params = layoutParams ?: return@collect
 
-                    val hiddenByEnv = (cfg.autoHideInLandscape && st.isLandscape) ||
-                        (cfg.autoHideInFullscreen && st.isFullscreenImmersive)
+                    val showGamerBadge = st.isLandscape && cfg.gamerHudInLandscape && !st.isFullscreenImmersive
+                    val hiddenByEnv = (st.isLandscape && !cfg.gamerHudInLandscape) ||
+                        (cfg.autoHideInFullscreen && st.isFullscreenImmersive && !showGamerBadge)
                     val shouldHide = !cfg.enabled || hiddenByEnv
                     val hasMiniPill = st.secondarySlot != null && !st.isExpanded
 
@@ -287,9 +536,13 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             targetWidthDp = 1f
                             targetHeightDp = 1f
                         }
+                        showGamerBadge -> {
+                            targetWidthDp = 176f
+                            targetHeightDp = 36f
+                        }
                         st.isExpanded -> {
                             targetWidthDp = 356f
-                            targetHeightDp = 186f
+                            targetHeightDp = 216f
                         }
                         st.hasActiveContent -> {
                             val miniExtra = if (hasMiniPill) 44f else 0f
@@ -315,7 +568,6 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                     shrinkDelayJob?.cancel()
 
                     if (isShrinking && !shouldHide) {
-                        // Delay window shrink by 320ms so the spring collapse never clips mid-animation
                         shrinkDelayJob = serviceScope.launch {
                             delay(320L)
                             applyWindowParams(view, params, newW, newH, newX, newY)
@@ -383,6 +635,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -397,6 +651,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private fun registerAudioWatcher() {
         try {
             audioManager?.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+            audioManager?.registerAudioRecordingCallback(audioRecordingCallback, mainHandler)
         } catch (_: Exception) {
         }
     }
@@ -449,9 +704,66 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         }
     }
 
+    private fun launchUpiScanner() {
+        val upiApps = listOf(
+            "com.google.android.apps.nbu.paisa.user",
+            "com.phonepe.app",
+            "net.one97.paytm",
+            "in.org.npci.upiapp"
+        )
+        for (pkg in upiApps) {
+            val intent = packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            }
+        }
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun launchSongSearch() {
+        val currentMedia = IslandStateBus.state.value.media
+        if (currentMedia != null && currentMedia.title.isNotBlank()) {
+            IslandConfig.saveTrack(
+                title = currentMedia.title,
+                artist = currentMedia.artist,
+                sourceApp = currentMedia.packageName
+            )
+            IslandStateBus.triggerDeviceEvent(
+                title = "Track Saved",
+                subtitle = currentMedia.title.take(18),
+                accentColor = Color(0xFFEC4899)
+            )
+            return
+        }
+        try {
+            startActivity(
+                Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (_: Exception) {
+            launchPackage("com.google.android.googlequicksearchbox")
+        }
+    }
+
     private fun readBatteryPercent(): Int {
         val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         return bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+    }
+
+    private fun readBatteryTempCelsius(): Float {
+        val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val tenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 340) ?: 340
+        return tenths / 10f
     }
 
     private fun launchPackage(pkg: String) {
@@ -474,11 +786,16 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     override fun onDestroy() {
         windowJob?.cancel()
         shrinkDelayJob?.cancel()
+        telemetryJob?.cancel()
         serviceScope.cancel()
+        releaseVisualizer()
         try {
+            sensorManager?.unregisterListener(this)
             cameraManager?.unregisterTorchCallback(torchCallback)
+            cameraManager?.unregisterAvailabilityCallback(cameraAvailabilityCallback)
             unregisterReceiver(deviceActivityReceiver)
             audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+            audioManager?.unregisterAudioRecordingCallback(audioRecordingCallback)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 telephonyCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
             }

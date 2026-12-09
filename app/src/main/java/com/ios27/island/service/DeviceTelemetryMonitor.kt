@@ -176,9 +176,8 @@ class DeviceTelemetryMonitor(private val context: Context) : SensorEventListener
 
     private fun onBatteryChanged(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-            .let { value -> if (value <= 100) value else 100 }.coerceIn(0, 100)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-        val percent = (level * 100 / scale).coerceIn(0, 100)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val percent = BatteryPercentPolicy.toPercent(level, scale)
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)

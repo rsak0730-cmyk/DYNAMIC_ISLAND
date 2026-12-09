@@ -73,16 +73,26 @@ data class AppSparkEvent(
     val triggeredAtMs: Long = System.currentTimeMillis()
 )
 
+data class DeviceActivityEvent(
+    val title: String,
+    val subtitle: String,
+    val accentColor: Color,
+    val triggeredAtMs: Long = System.currentTimeMillis()
+)
+
 data class IslandRuntimeState(
     val foregroundPackage: String = "",
     val isLandscape: Boolean = false,
     val isFullscreenImmersive: Boolean = false,
     val isExpanded: Boolean = false,
+    val isManualExtended: Boolean = false,
+    val manualExtendedAtMs: Long = 0L,
     val media: MediaActivity? = null,
     val call: CallActivity = CallActivity(),
     val transfer: TransferActivity? = null,
     val notification: NotificationBanner? = null,
-    val appSpark: AppSparkEvent? = null
+    val appSpark: AppSparkEvent? = null,
+    val deviceEvent: DeviceActivityEvent? = null
 ) {
     val hasActiveContent: Boolean
         get() = call.phase != CallPhase.NONE ||
@@ -90,6 +100,8 @@ data class IslandRuntimeState(
             transfer != null ||
             notification != null ||
             appSpark != null ||
+            deviceEvent != null ||
+            isManualExtended ||
             isExpanded
 
     val activePackageName: String
@@ -152,6 +164,38 @@ object IslandStateBus {
         }
     }
 
+    fun triggerDeviceEvent(title: String, subtitle: String, accentColor: Color) {
+        _state.update {
+            it.copy(
+                deviceEvent = DeviceActivityEvent(
+                    title = title,
+                    subtitle = subtitle,
+                    accentColor = accentColor
+                )
+            )
+        }
+    }
+
+    fun clearDeviceEvent(triggeredAtMs: Long) {
+        _state.update { current ->
+            if (current.deviceEvent?.triggeredAtMs == triggeredAtMs) {
+                current.copy(deviceEvent = null)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun setManualExtended(extended: Boolean) {
+        _state.update {
+            it.copy(
+                isManualExtended = extended,
+                manualExtendedAtMs = if (extended) System.currentTimeMillis() else 0L,
+                isExpanded = if (!extended) false else it.isExpanded
+            )
+        }
+    }
+
     fun updateMedia(media: MediaActivity?) {
         _state.update { it.copy(media = media) }
     }
@@ -210,7 +254,12 @@ object IslandStateBus {
     }
 
     fun setExpanded(expanded: Boolean) {
-        _state.update { it.copy(isExpanded = expanded) }
+        _state.update {
+            it.copy(
+                isExpanded = expanded,
+                isManualExtended = if (!expanded) false else it.isManualExtended
+            )
+        }
     }
 
     fun updateEnvironment(isLandscape: Boolean, isFullscreen: Boolean) {
@@ -218,7 +267,8 @@ object IslandStateBus {
             it.copy(
                 isLandscape = isLandscape,
                 isFullscreenImmersive = isFullscreen,
-                isExpanded = if (isLandscape || isFullscreen) false else it.isExpanded
+                isExpanded = if (isLandscape || isFullscreen) false else it.isExpanded,
+                isManualExtended = if (isLandscape || isFullscreen) false else it.isManualExtended
             )
         }
     }

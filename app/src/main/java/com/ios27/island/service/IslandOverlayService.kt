@@ -2,13 +2,17 @@ package com.ios27.island.service
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +22,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
@@ -64,6 +69,42 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
     private var telephonyCallback: TelephonyCallback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val deviceActivityReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_POWER_CONNECTED -> {
+                    val pct = readBatteryPercent()
+                    IslandStateBus.triggerDeviceEvent(
+                        title = "Charging",
+                        subtitle = "$pct% Battery",
+                        accentColor = Color(0xFF22C55E)
+                    )
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    val pct = readBatteryPercent()
+                    IslandStateBus.triggerDeviceEvent(
+                        title = "Unplugged",
+                        subtitle = "$pct% Remaining",
+                        accentColor = Color(0xFFF59E0B)
+                    )
+                }
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                    val mode = audioManager?.ringerMode ?: return
+                    val (label, color) = when (mode) {
+                        AudioManager.RINGER_MODE_SILENT -> "Silent Mode" to Color(0xFFEF4444)
+                        AudioManager.RINGER_MODE_VIBRATE -> "Vibrate Mode" to Color(0xFFA855F7)
+                        else -> "Ring Mode" to Color(0xFF38BDF8)
+                    }
+                    IslandStateBus.triggerDeviceEvent(
+                        title = label,
+                        subtitle = "Sound Profile",
+                        accentColor = color
+                    )
+                }
+            }
+        }
+    }
+
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!IslandConfig.settings.value.detectInAppAudioReels) return
@@ -73,7 +114,6 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                 usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
             } == true
 
-            // Re-check slightly after config change so AudioManager.isMusicActive reflects the new state
             mainHandler.postDelayed({
                 val isOutputtingAudio = hasMediaUsage && (audioManager?.isMusicActive == true)
                 val currentPkg = IslandStateBus.state.value.foregroundPackage
@@ -103,6 +143,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         attachOverlayWindow()
+        registerDeviceReceiver()
         registerAudioWatcher()
         registerCallWatcher()
         observeWindowBounds()
@@ -112,8 +153,8 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         if (composeView != null) return
 
         val params = WindowManager.LayoutParams(
-            dpToPx(92f),
-            dpToPx(46f),
+            dpToPx(132f),
+            dpToPx(48f),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -137,7 +178,17 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 DynamicIslandOverlay(
-                    onExpandMediaApp = { pkg -> launchPackage(pkg) }
+                    onExpandMediaApp = { pkg -> launchPackage(pkg) },
+                    onLockScreen = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+                        }
+                    },
+                    onTakeScreenshot = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                        }
+                    }
                 )
             }
         }
@@ -179,11 +230,12 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
                             targetHeightDp = cfg.compactPillHeightDp + cfg.activeTopDropDp + 24f
                         }
                         cfg.idleStyle == IslandIdleStyle.CAMERA_ATTACHED -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 12f
-                            targetHeightDp = cfg.cameraCollarHeightDp + 14f
+                            // Includes invisible tap zones on the left/right sides of the camera ring
+                            targetWidthDp = cfg.cameraCollarWidthDp + (cfg.earCurveRadiusDp * 2f) + 36f
+                            targetHeightDp = cfg.cameraCollarHeightDp + 16f
                         }
                         else -> {
-                            targetWidthDp = cfg.cameraCollarWidthDp + 24f
+                            targetWidthDp = cfg.cameraCollarWidthDp + 36f
                             targetHeightDp = cfg.cameraCollarHeightDp + 20f
                         }
                     }
@@ -236,6 +288,22 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
             isLandscape = isLandscape,
             isFullscreen = IslandStateBus.state.value.isFullscreenImmersive
         )
+    }
+
+    private fun registerDeviceReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(deviceActivityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(deviceActivityReceiver, filter)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun registerAudioWatcher() {
@@ -293,11 +361,16 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         }
     }
 
+    private fun readBatteryPercent(): Int {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        return bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+    }
+
     private fun launchPackage(pkg: String) {
         if (pkg.isBlank()) return
         try {
             val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (launchIntent != null) {
                 startActivity(launchIntent)
@@ -314,6 +387,7 @@ class IslandOverlayService : AccessibilityService(), LifecycleOwner, SavedStateR
         windowJob?.cancel()
         serviceScope.cancel()
         try {
+            unregisterReceiver(deviceActivityReceiver)
             audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 telephonyCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }

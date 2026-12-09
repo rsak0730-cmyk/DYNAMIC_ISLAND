@@ -1,6 +1,7 @@
 package com.ios27.island.ui.island
 
-import android.os.SystemClock
+import android.content.Context
+import android.os.BatteryManager
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -51,9 +52,9 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -72,11 +73,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * Custom parametric shape that fuses flush to the top screen bezel around the
- * Galaxy A14 5G teardrop camera when [morphProgress] == 0f, and smoothly rounds
- * out into a normal Dynamic Island pill as [morphProgress] -> 1f.
- */
 private class CameraCollarToPillShape(
     private val morphProgress: Float,
     private val earRadiusPx: Float,
@@ -115,7 +111,6 @@ private class CameraCollarToPillShape(
         val h = size.height
 
         val path = Path().apply {
-            // Start at top-left (including outward bezel ear when m == 0)
             moveTo(0f, topCorner)
             if (m > 0.01f) {
                 quadraticBezierTo(0f, 0f, topCorner, 0f)
@@ -125,7 +120,6 @@ private class CameraCollarToPillShape(
                 lineTo(w, 0f)
             }
 
-            // Right Infinity-V outward bezel flare -> collar wall
             if (ear > 0.5f) {
                 cubicTo(
                     w - ear * 0.35f, 0f,
@@ -135,20 +129,17 @@ private class CameraCollarToPillShape(
             }
             lineTo(bodyRight, (h - bottomCorner).coerceAtLeast(ear))
 
-            // Bottom right teardrop/pill curve
             quadraticBezierTo(
                 bodyRight, h,
                 (bodyRight - bottomCorner).coerceAtLeast(w * 0.5f), h
             )
             lineTo((bodyLeft + bottomCorner).coerceAtMost(w * 0.5f), h)
 
-            // Bottom left teardrop/pill curve
             quadraticBezierTo(
                 bodyLeft, h,
                 bodyLeft, (h - bottomCorner).coerceAtLeast(ear)
             )
 
-            // Left collar wall -> Infinity-V outward bezel flare
             lineTo(bodyLeft, ear.coerceAtMost(h * 0.45f))
             if (ear > 0.5f) {
                 cubicTo(
@@ -165,18 +156,39 @@ private class CameraCollarToPillShape(
 
 @Composable
 fun DynamicIslandOverlay(
-    onExpandMediaApp: (String) -> Unit
+    onExpandMediaApp: (String) -> Unit,
+    onLockScreen: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by IslandConfig.settings.collectAsState()
     val state by IslandStateBus.state.collectAsState()
 
-    // Auto-dismiss transient app-open spark after configured duration
+    // Auto-dismiss transient app-open spark
     val sparkEvent = state.appSpark
     LaunchedEffect(sparkEvent?.triggeredAtMs) {
         if (sparkEvent != null) {
             delay(settings.appOpenSparkDurationMs)
             IslandStateBus.clearAppSpark(sparkEvent.triggeredAtMs)
+        }
+    }
+
+    // Auto-dismiss transient device activity (charging, sound mode)
+    val deviceEvent = state.deviceEvent
+    LaunchedEffect(deviceEvent?.triggeredAtMs) {
+        if (deviceEvent != null) {
+            delay(2800L)
+            IslandStateBus.clearDeviceEvent(deviceEvent.triggeredAtMs)
+        }
+    }
+
+    // Auto-collapse manually extended pill after 6.5s if user does not interact further
+    LaunchedEffect(state.isManualExtended, state.manualExtendedAtMs, state.isExpanded) {
+        if (state.isManualExtended && !state.isExpanded) {
+            delay(6500L)
+            if (IslandStateBus.state.value.isManualExtended && !IslandStateBus.state.value.isExpanded) {
+                IslandStateBus.setManualExtended(false)
+            }
         }
     }
 
@@ -194,7 +206,7 @@ fun DynamicIslandOverlay(
 
     val morphProgress by animateFloatAsState(
         targetValue = targetMorph,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 410f),
         label = "islandMorph"
     )
 
@@ -224,21 +236,20 @@ fun DynamicIslandOverlay(
 
     val animWidthDp by animateFloatAsState(
         targetValue = targetWidthDp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 410f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
         label = "islandWidth"
     )
     val animHeightDp by animateFloatAsState(
         targetValue = targetHeightDp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 410f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
         label = "islandHeight"
     )
     val animTopOffsetDp by animateFloatAsState(
         targetValue = targetTopOffsetDp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 430f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
         label = "islandTopDrop"
     )
 
-    // Resolve active app visual & accent tint
     val activePkg = state.activePackageName
     val appVisual = remember(activePkg) {
         if (activePkg.isNotBlank()) IslandStateBus.getOrLoadAppVisual(context, activePkg) else null
@@ -246,6 +257,7 @@ fun DynamicIslandOverlay(
     val accentColor = when {
         state.call.phase == CallPhase.RINGING -> Color(0xFF10B981)
         state.call.phase == CallPhase.ACTIVE -> Color(0xFF22D3EE)
+        state.deviceEvent != null -> state.deviceEvent!!.accentColor
         state.transfer?.completed == true -> Color(0xFF22C55E)
         appVisual != null -> appVisual.accentColor
         else -> Color(0xFF38BDF8)
@@ -271,7 +283,6 @@ fun DynamicIslandOverlay(
         label = "shimmerSweep"
     )
 
-    // Detect mid-morph velocity so pixel grid illuminates during shape transitions
     val morphDelta = abs(targetMorph - morphProgress)
     val isActivityLive = state.hasActiveContent || morphDelta > 0.03f
 
@@ -279,21 +290,29 @@ fun DynamicIslandOverlay(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Invisible camera-ring + left/right side tap zone when collapsed/idle
+        if (!state.hasActiveContent) {
+            Box(
+                modifier = Modifier
+                    .width((idleWidthDp + 36f).dp)
+                    .height((idleHeightDp + 14f).dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        IslandStateBus.setManualExtended(true)
+                    }
+            )
+        }
+
         Box(
             modifier = Modifier
                 .offset(y = animTopOffsetDp.dp)
                 .width(animWidthDp.dp)
                 .height(animHeightDp.dp)
                 .drawWithCache {
-                    val earPx = settings.earCurveRadiusDp.dp.toPx()
                     val cornerPx = settings.pillCornerRadiusDp.dp.toPx()
-                    val shape = CameraCollarToPillShape(
-                        morphProgress = morphProgress,
-                        earRadiusPx = earPx,
-                        pillCornerPx = cornerPx
-                    )
                     onDrawBehind {
-                        // Subtle colored aura around the black hardware cutout when active or morphing
                         if (isActivityLive && settings.pixelGlowStrength > 0.05f) {
                             val alpha = (0.28f * settings.pixelGlowStrength).coerceIn(0f, 0.55f)
                             drawRoundRect(
@@ -312,10 +331,10 @@ fun DynamicIslandOverlay(
                 .clip(
                     CameraCollarToPillShape(
                         morphProgress = morphProgress,
-                        earRadiusPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        earRadiusPx = with(LocalDensity.current) {
                             settings.earCurveRadiusDp.dp.toPx()
                         },
-                        pillCornerPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        pillCornerPx = with(LocalDensity.current) {
                             settings.pillCornerRadiusDp.dp.toPx()
                         }
                     )
@@ -325,14 +344,16 @@ fun DynamicIslandOverlay(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {
-                    if (state.hasActiveContent) {
-                        IslandStateBus.setExpanded(!state.isExpanded)
-                    } else if (activePkg.isNotBlank()) {
-                        onExpandMediaApp(activePkg)
+                    when {
+                        !state.hasActiveContent -> IslandStateBus.setManualExtended(true)
+                        state.isExpanded -> {
+                            IslandStateBus.setExpanded(false)
+                            IslandStateBus.setManualExtended(false)
+                        }
+                        else -> IslandStateBus.setExpanded(true)
                     }
                 }
         ) {
-            // Single-pass GPU dot-matrix pixel layer (optimized for Exynos 1330 Mali-G68)
             if (settings.pixelMatrixEnabled && (isActivityLive || morphProgress > 0.04f)) {
                 PixelMatrixCanvas(
                     accentColor = accentColor,
@@ -340,14 +361,15 @@ fun DynamicIslandOverlay(
                     shimmerSweep = shimmerSweep,
                     morphDelta = morphDelta,
                     isRinging = state.call.phase == CallPhase.RINGING,
-                    isActiveAudio = state.media?.isPlaying == true || state.call.phase == CallPhase.ACTIVE,
+                    isActiveAudio = state.media?.isPlaying == true ||
+                        state.call.phase == CallPhase.ACTIVE ||
+                        state.deviceEvent != null,
                     transferFraction = state.transfer?.let {
                         if (it.maxProgress > 0) it.progress.toFloat() / it.maxProgress else 0.5f
                     }
                 )
             }
 
-            // Foreground Content Layer (fades in smoothly once pill clears the camera collar)
             if (morphProgress > 0.35f && state.hasActiveContent) {
                 val contentAlpha = ((morphProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
                 Box(
@@ -403,6 +425,15 @@ fun DynamicIslandOverlay(
                                 onOpenApp = { onExpandMediaApp(state.media!!.packageName) }
                             )
                         }
+                        state.deviceEvent != null -> {
+                            DeviceActivityContent(
+                                title = state.deviceEvent!!.title,
+                                subtitle = state.deviceEvent!!.subtitle,
+                                accentColor = accentColor,
+                                wavePhase = wavePhase,
+                                alpha = contentAlpha
+                            )
+                        }
                         state.appSpark != null -> {
                             AppSparkContent(
                                 appLabel = state.appSpark!!.appLabel,
@@ -411,10 +442,216 @@ fun DynamicIslandOverlay(
                                 alpha = contentAlpha
                             )
                         }
+                        state.isManualExtended || state.isExpanded -> {
+                            ManualQuickHubContent(
+                                appLabel = appVisual?.appLabel ?: "Dynamic Island",
+                                appIcon = if (settings.showActiveAppIcon) appVisual?.icon else null,
+                                accentColor = accentColor,
+                                expanded = state.isExpanded,
+                                alpha = contentAlpha,
+                                onOpenApp = {
+                                    IslandStateBus.setManualExtended(false)
+                                    if (activePkg.isNotBlank()) onExpandMediaApp(activePkg)
+                                },
+                                onScreenshot = {
+                                    IslandStateBus.setManualExtended(false)
+                                    onTakeScreenshot()
+                                },
+                                onLock = {
+                                    IslandStateBus.setManualExtended(false)
+                                    onLockScreen()
+                                },
+                                onCollapse = {
+                                    IslandStateBus.setManualExtended(false)
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ManualQuickHubContent(
+    appLabel: String,
+    appIcon: androidx.compose.ui.graphics.ImageBitmap?,
+    accentColor: Color,
+    expanded: Boolean,
+    alpha: Float,
+    onOpenApp: () -> Unit,
+    onScreenshot: () -> Unit,
+    onLock: () -> Unit,
+    onCollapse: () -> Unit
+) {
+    val context = LocalContext.current
+    val batteryPct = remember {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 100
+    }
+
+    if (!expanded) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 22.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = appLabel,
+                color = Color.White.copy(alpha = alpha),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "$batteryPct%",
+                color = accentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable { onCollapse() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "×", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    AppAvatarBadge(icon = appIcon, accentColor = accentColor, sizeDp = 36.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = appLabel,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Battery $batteryPct% • Tap action",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { onCollapse() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "×", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickChip(label = "App", color = accentColor, modifier = Modifier.weight(1f), onClick = onOpenApp)
+                QuickChip(label = "Shot", color = Color(0xFF38BDF8), modifier = Modifier.weight(1f), onClick = onScreenshot)
+                QuickChip(label = "Lock", color = Color(0xFFF59E0B), modifier = Modifier.weight(1f), onClick = onLock)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickChip(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.22f))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun DeviceActivityContent(
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    wavePhase: Float,
+    alpha: Float
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(accentColor.copy(alpha = 0.28f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            color = Color.White.copy(alpha = alpha),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = subtitle,
+            color = accentColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        PixelEqualizerBars(accentColor = accentColor, wavePhase = wavePhase)
     }
 }
 
@@ -439,7 +676,6 @@ private fun PixelMatrixCanvas(
             val normX = c.toFloat() / cols
             val x = c * stepX
 
-            // Wave height modulation across columns for live music/reels/call reactivity
             val audioWave = if (isActiveAudio) {
                 0.5f + 0.5f * sin(wavePhase + normX * 9.5f) * cos(wavePhase * 0.7f - normX * 4f)
             } else {
@@ -450,7 +686,6 @@ private fun PixelMatrixCanvas(
                 val normY = r.toFloat() / rows
                 val y = r * stepY
 
-                // Keep center clear for text/icons while lighting up perimeter & waveform pixels
                 val isBorderPixel = r == 1 || r == rows || c <= 2 || c >= cols - 1
                 val isProgressFill = transferFraction != null && normX <= transferFraction && r >= rows - 1
                 val isWavePixel = isActiveAudio && abs(normY - 0.5f) <= (audioWave * 0.42f) && (c <= 4 || c >= cols - 3)

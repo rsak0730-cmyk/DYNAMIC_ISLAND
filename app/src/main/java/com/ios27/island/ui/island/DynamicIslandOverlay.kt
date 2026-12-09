@@ -91,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -215,6 +216,7 @@ fun DynamicIslandOverlay() {
 
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    val swipeThresholdPx = with(LocalDensity.current) { 32.dp.toPx() }
 
     Box(
         modifier = Modifier.padding(18.dp),
@@ -252,32 +254,34 @@ fun DynamicIslandOverlay() {
                         }
                     )
                     .clip(shape)
-                    .pointerInput(ui.mode) {
+                    .pointerInput(ui.mode, ui.activityRevision, cfg.swipeUpAction, cfg.swipeDownAction, cfg.enableHaptics, stashItems.size, stashExpanded) {
                         detectDragGestures(
                             onDragStart = { dragX = 0f; dragY = 0f },
                             onDragEnd = {
+                                val horizontalSwipe = abs(dragX) >= swipeThresholdPx && abs(dragX) > abs(dragY) * 1.15f
+                                val verticalSwipe = abs(dragY) >= swipeThresholdPx && abs(dragY) > abs(dragX) * 1.15f
                                 when {
-                                    dragY > 42f -> {
+                                    horizontalSwipe -> {
+                                        if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        when {
+                                            ui.activities.size > 1 -> IslandStateBus.cycleActivity(if (dragX > 0f) 1 else -1)
+                                            primary != null -> IslandStateBus.setMode(
+                                                if (ui.mode == IslandMode.EXPANDED) IslandMode.COMPACT else IslandMode.EXPANDED
+                                            )
+                                            ui.mode == IslandMode.EXPANDED -> IslandStateBus.setMode(IslandMode.IDLE)
+                                        }
+                                    }
+                                    verticalSwipe && dragY > 0f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         IslandStateBus.onExecuteGesture?.invoke(cfg.swipeDownAction)
                                     }
-                                    dragY < -36f -> {
+                                    verticalSwipe && dragY < 0f -> {
                                         if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (stashItems.isNotEmpty() && stashExpanded) {
                                             stashExpanded = false
                                             compositionScope.launch { stashRepository.clearAll() }
                                         } else {
                                             IslandStateBus.onExecuteGesture?.invoke(cfg.swipeUpAction)
-                                        }
-                                    }
-                                    abs(dragX) > 48f -> {
-                                        if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (ui.activities.size > 1) {
-                                            IslandStateBus.cycleActivity(if (dragX > 0) 1 else -1)
-                                        } else if (ui.mode == IslandMode.EXPANDED) {
-                                            IslandStateBus.setMode(IslandMode.COMPACT)
-                                        } else {
-                                            primary?.let { IslandStateBus.removeActivity(it.id) }
                                         }
                                     }
                                 }

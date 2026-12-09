@@ -89,12 +89,20 @@ object IslandConfigStore {
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val storedIdleWidth = prefs.getFloat("idleWidth", 170f)
+        val storedIdleHeight = prefs.getFloat("idleHeight", 52f)
+        // 132 x 38 dp was briefly shipped as the default. Migrate that exact default back
+        // to the restored pill dimensions, while leaving other user-selected sizes intact.
+        val restorePillDefault = storedIdleWidth == 132f && storedIdleHeight == 38f
+        val idleWidth = if (restorePillDefault) 170f else storedIdleWidth
+        val idleHeight = if (restorePillDefault) 52f else storedIdleHeight
+        if (restorePillDefault) prefs.edit().putFloat("idleWidth", idleWidth).putFloat("idleHeight", idleHeight).apply()
         _config.value = IslandConfig(
             enabled = prefs.getBoolean("enabled", true),
             offsetX = prefs.getFloat("offsetX", 0f),
             offsetY = prefs.getFloat("offsetY", 6f),
-            idleWidth = prefs.getFloat("idleWidth", 170f),
-            idleHeight = prefs.getFloat("idleHeight", 52f),
+            idleWidth = idleWidth,
+            idleHeight = idleHeight,
             compactWidth = prefs.getFloat("compactWidth", 212f),
             expandedWidth = prefs.getFloat("expandedWidth", 352f),
             cornerRadius = prefs.getFloat("cornerRadius", 28f),

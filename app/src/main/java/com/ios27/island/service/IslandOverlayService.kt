@@ -69,6 +69,7 @@ class IslandOverlayService : AccessibilityService() {
     private var torchStateJob: kotlinx.coroutines.Job? = null
     private var lastChargingState: Boolean? = null
     @Volatile private var lastForegroundPackage: String? = null
+    @Volatile private var lastObservedAppPackage: String? = null
     private var foregroundIconJob: kotlinx.coroutines.Job? = null
     private var audioManager: AudioManager? = null
     private lateinit var telemetryMonitor: DeviceTelemetryMonitor
@@ -79,16 +80,6 @@ class IslandOverlayService : AccessibilityService() {
             publishAudioFallback(configs.isNotEmpty())
         }
     }
-
-    private val bankingPackages = setOf(
-        "com.google.android.apps.nbu.paisa.user", // Google Pay
-        "com.phonepe.app",                        // PhonePe
-        "net.one97.paytm",                        // Paytm
-        "com.sbi.lotusintouch",                   // YONO SBI
-        "in.org.npci.upiapp",                     // BHIM
-        "com.csam.icici.bank.imobile",            // iMobile
-        "com.snapwork.hdfc"                       // HDFC Bank
-    )
 
     private val systemEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -293,6 +284,7 @@ class IslandOverlayService : AccessibilityService() {
         serviceScope.launch {
             IslandConfigStore.config.collect { cfg ->
                 updateWindowPosition(cfg)
+                updateSmartVisibility(cfg)
                 if (!cfg.enableForegroundAppIndicator) {
                     IslandStateBus.setForegroundApp(null)
                     lastForegroundPackage = null
@@ -315,6 +307,19 @@ class IslandOverlayService : AccessibilityService() {
                 delay(250L)
             }
         }
+    }
+
+    private fun updateSmartVisibility(
+        cfg: IslandConfig,
+        orientation: Int = resources.configuration.orientation
+    ) {
+        val shouldHide = IslandVisibilityPolicy.shouldHide(
+            autoHideOnBankingApps = cfg.autoHideOnBankingApps,
+            autoHideInLandscape = cfg.autoHideInLandscape,
+            foregroundPackage = lastObservedAppPackage,
+            isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
+        IslandStateBus.setSmartHidden(shouldHide)
     }
 
     private fun updateWindowPosition(cfg: IslandConfig) {
@@ -477,6 +482,9 @@ class IslandOverlayService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotBlank() && !isTransientSystemPackage(pkg)) {
+                lastObservedAppPackage = pkg
+            }
             if (pkg.isNotBlank() && !isTransientSystemPackage(pkg) && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
                 lastForegroundPackage = pkg
                 if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
@@ -505,20 +513,13 @@ class IslandOverlayService : AccessibilityService() {
                     }
                 }
             }
-            val cfg = IslandConfigStore.config.value
-            val isBanking = cfg.autoHideOnBankingApps && bankingPackages.contains(pkg)
-            val isLandscape = cfg.autoHideInLandscape &&
-                resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            IslandStateBus.setSmartHidden(isBanking || isLandscape)
+            updateSmartVisibility(IslandConfigStore.config.value)
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val cfg = IslandConfigStore.config.value
-        val isLandscape = cfg.autoHideInLandscape &&
-            newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        IslandStateBus.setSmartHidden(isLandscape)
+        updateSmartVisibility(IslandConfigStore.config.value, newConfig.orientation)
     }
 
     override fun onInterrupt() = Unit

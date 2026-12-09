@@ -71,7 +71,12 @@ data class IslandConfig(
     val enableProgressActivities: Boolean = true,
     // Smart Auto-Hide Rules
     val autoHideInLandscape: Boolean = true,
-    val autoHideOnBankingApps: Boolean = true
+    val autoHideOnBankingApps: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val largeTouchTargets: Boolean = false,
+    val highContrastControls: Boolean = false,
+    val quietHoursEnabled: Boolean = false,
+    val respectSystemBatterySaver: Boolean = true
 )
 
 object IslandConfigStore {
@@ -124,7 +129,12 @@ object IslandConfigStore {
             enableRingerModule = prefs.getBoolean("enableRingerModule", true),
             enableProgressActivities = prefs.getBoolean("enableProgressActivities", true),
             autoHideInLandscape = prefs.getBoolean("autoHideInLandscape", true),
-            autoHideOnBankingApps = prefs.getBoolean("autoHideOnBankingApps", true)
+            autoHideOnBankingApps = prefs.getBoolean("autoHideOnBankingApps", true),
+            reducedMotion = prefs.getBoolean("reducedMotion", false),
+            largeTouchTargets = prefs.getBoolean("largeTouchTargets", false),
+            highContrastControls = prefs.getBoolean("highContrastControls", false),
+            quietHoursEnabled = prefs.getBoolean("quietHoursEnabled", false),
+            respectSystemBatterySaver = prefs.getBoolean("respectSystemBatterySaver", true)
         )
     }
 
@@ -165,6 +175,11 @@ object IslandConfigStore {
             putBoolean("enableProgressActivities", updated.enableProgressActivities)
             putBoolean("autoHideInLandscape", updated.autoHideInLandscape)
             putBoolean("autoHideOnBankingApps", updated.autoHideOnBankingApps)
+            putBoolean("reducedMotion", updated.reducedMotion)
+            putBoolean("largeTouchTargets", updated.largeTouchTargets)
+            putBoolean("highContrastControls", updated.highContrastControls)
+            putBoolean("quietHoursEnabled", updated.quietHoursEnabled)
+            putBoolean("respectSystemBatterySaver", updated.respectSystemBatterySaver)
             apply()
         }
     }

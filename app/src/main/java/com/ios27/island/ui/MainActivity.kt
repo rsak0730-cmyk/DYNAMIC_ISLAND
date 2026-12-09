@@ -390,6 +390,21 @@ fun IslandCustomizerDashboard() {
                 ToggleRow("Auto-Hide on UPI & Banking Apps", cfg.autoHideOnBankingApps, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(autoHideOnBankingApps = v) }
                 }
+                ToggleRow("Quiet hours · 10 PM–7 AM (calls still show)", cfg.quietHoursEnabled, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(quietHoursEnabled = v) }
+                }
+                ToggleRow("Reduce motion", cfg.reducedMotion, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(reducedMotion = v) }
+                }
+                ToggleRow("Larger touch targets", cfg.largeTouchTargets, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(largeTouchTargets = v) }
+                }
+                ToggleRow("High-contrast controls", cfg.highContrastControls, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(highContrastControls = v) }
+                }
+                ToggleRow("Respect system Battery Saver", cfg.respectSystemBatterySaver, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(respectSystemBatterySaver = v) }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

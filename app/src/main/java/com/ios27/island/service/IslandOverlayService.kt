@@ -239,7 +239,7 @@ class IslandOverlayService : AccessibilityService() {
                                         accentHex = 0xFF34D399,
                                         expiresAt = Long.MAX_VALUE
                                     ),
-                                    autoShowCompact = false
+                                    autoShowCompact = true
                                 )
                             } else {
                                 IslandStateBus.removeActivity("sys_charging_persistent")
@@ -305,7 +305,8 @@ class IslandOverlayService : AccessibilityService() {
                     if (cutout != null && cutout.width() > 0 && cutout.height() > 0) {
                         val screenWidthDp = resources.displayMetrics.widthPixels / density
                         val cutoutCenterOffsetDp = cutout.exactCenterX() / density - screenWidthDp / 2f
-                        val cutoutTopOffsetDp = cutout.top / density
+                        // offsetY defaults to 6dp; cancel that base so the cutout collar starts at the display cutout itself.
+                        val cutoutTopOffsetDp = cutout.top / density - 6f
                         val cutoutWidthDp = (cutout.width() / density).coerceIn(18f, 72f)
                         val cutoutHeightDp = (cutout.height() / density).coerceIn(6f, 36f)
                         if (kotlin.math.abs(current.cameraCutoutOffsetXDp - cutoutCenterOffsetDp) > 0.5f ||

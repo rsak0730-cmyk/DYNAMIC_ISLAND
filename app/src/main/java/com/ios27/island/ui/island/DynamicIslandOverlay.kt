@@ -142,6 +142,7 @@ fun DynamicIslandOverlay() {
     var stashExpanded by remember { mutableStateOf(false) }
     val compositionScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
     if (!cfg.enabled || ui.isHiddenBySmartRule) return
     if (ui.mode == IslandMode.IDLE && !cfg.showIdlePill) return
@@ -188,15 +189,18 @@ fun DynamicIslandOverlay() {
     } else pixelConfig.animation
     val pixelIsQuietIdle = ui.mode == IslandMode.IDLE && ui.activities.isEmpty() && !ui.deviceTelemetry.isCharging && !ui.deviceTelemetry.musicActive && !ui.isReceivingDrop
     val animationsEnabled = !cfg.reducedMotion && !batterySaverOn && !pixelIsQuietIdle
+    val idleCameraCollarOnly = ui.mode == IslandMode.IDLE && cfg.autoFitCameraCutout &&
+        ui.activities.isEmpty() && stashItems.isEmpty() && !ui.isReceivingDrop
+    val collarEdgeDp = with(density) { 5f.toDp() }
 
     val targetWidth = if (stashExpanded && ui.mode == IslandMode.IDLE) cfg.expandedWidth.dp else if (ui.isReceivingDrop) maxOf(cfg.compactWidth, cfg.idleWidth + 72f).dp else when (ui.mode) {
-        IslandMode.IDLE -> cfg.idleWidth.dp
+        IslandMode.IDLE -> if (idleCameraCollarOnly) cfg.cameraCutoutWidthDp.dp + collarEdgeDp * 2f else cfg.idleWidth.dp
         IslandMode.COMPACT -> cfg.compactWidth.dp
         IslandMode.EXPANDED -> cfg.expandedWidth.dp
     }
 
     val targetHeight = if (stashExpanded && ui.mode == IslandMode.IDLE) 142.dp else when (ui.mode) {
-        IslandMode.IDLE -> cfg.idleHeight.dp
+        IslandMode.IDLE -> if (idleCameraCollarOnly) cfg.cameraCutoutHeightDp.dp + collarEdgeDp else cfg.idleHeight.dp
         IslandMode.COMPACT -> (cfg.idleHeight + 6f).dp
         IslandMode.EXPANDED -> when (primary) {
             is LiveActivityItem.Media -> 182.dp
@@ -217,7 +221,7 @@ fun DynamicIslandOverlay() {
     }
 
     val animWidth by animateDpAsState(targetWidth, springSpecDp, label = "islandWidth")
-    val animHeight by animateDpAsState(targetHeight + if (cfg.largeTouchTargets) 8.dp else 0.dp, springSpecDp, label = "islandHeight")
+    val animHeight by animateDpAsState(targetHeight + if (cfg.largeTouchTargets && !idleCameraCollarOnly) 8.dp else 0.dp, springSpecDp, label = "islandHeight")
     val animCorner by animateDpAsState(targetCorner, springSpecDp, label = "islandCorner")
 
     val accentColor = remember(primary, cfg.accentColorHex, ui.deviceTelemetry.rimColorHex, ui.deviceTelemetry.isCharging) {
@@ -265,7 +269,6 @@ fun DynamicIslandOverlay() {
             horizontalArrangement = Arrangement.spacedBy(cfg.splitBubbleGap.dp)
         ) {
             // Main Morphing Liquid Capsule
-            val density = LocalDensity.current
             val shape: Shape = if (ui.mode == IslandMode.IDLE) {
                 cameraAttachedCollarShape(
                     notchWidthPx = with(density) { cfg.cameraCutoutWidthDp.dp.toPx() },
@@ -281,7 +284,11 @@ fun DynamicIslandOverlay() {
                     .width(animWidth)
                     .height(animHeight)
                     .shadow(
-                        elevation = if (ui.mode == IslandMode.EXPANDED) 22.dp else 12.dp,
+                        elevation = when {
+                            ui.mode == IslandMode.EXPANDED -> 22.dp
+                            idleCameraCollarOnly -> with(density) { 3f.toDp() }
+                            else -> 12.dp
+                        },
                         shape = shape,
                         ambientColor = (if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White else accentColor)
                             .copy(alpha = (cfg.borderGlowIntensity * 0.30f).coerceIn(0f, 0.30f)),
@@ -360,7 +367,7 @@ fun DynamicIslandOverlay() {
                 contentAlignment = Alignment.Center
             ) {
                 // Specular top glass highlight sheen
-                if (cfg.themeStyle != IslandThemeStyle.PITCH_BLACK && pixelConfig.displayMode != PixelDisplayMode.FULL_PIXEL) {
+                if (!idleCameraCollarOnly && cfg.themeStyle != IslandThemeStyle.PITCH_BLACK && pixelConfig.displayMode != PixelDisplayMode.FULL_PIXEL) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -377,7 +384,7 @@ fun DynamicIslandOverlay() {
                     )
                 }
 
-                if (pixelConfig.displayMode != PixelDisplayMode.GLASS) {
+                if (!idleCameraCollarOnly && pixelConfig.displayMode != PixelDisplayMode.GLASS) {
                     PixelGridCanvas(
                         modifier = Modifier.fillMaxSize().clip(shape).graphicsLayer {
                             alpha = if (pixelIsQuietIdle) 0.22f else if (pixelConfig.displayMode == PixelDisplayMode.HYBRID) 0.48f else 0.92f
@@ -415,6 +422,8 @@ fun DynamicIslandOverlay() {
                                 onClearAll = { stashExpanded = false; IslandStateBus.setReceivingDrop(false); compositionScope.launch { stashRepository.clearAll() } },
                                 accent = accentColor
                             )
+                        } else if (idleCameraCollarOnly) {
+                            Box(Modifier.fillMaxSize())
                         } else IdlePillContent(
                             isTorchOn = ui.isTorchOn,
                             foregroundApp = ui.foregroundApp.takeIf { cfg.enableForegroundAppIndicator },

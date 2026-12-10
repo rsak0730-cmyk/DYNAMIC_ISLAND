@@ -38,6 +38,13 @@ data class IslandConfig(
     // Cutout & Position Calibration (dp)
     val offsetX: Float = 0f,
     val offsetY: Float = 6f,
+    val autoFitCameraCutout: Boolean = true,
+    val cameraCutoutWidthDp: Float = 32f,
+    val cameraCutoutHeightDp: Float = 14f,
+    val cameraCutoutOffsetXDp: Float = 0f,
+    val cameraCutoutOffsetYDp: Float = 0f,
+    val alwaysShowChargingPill: Boolean = true,
+    val rgbBorderEnabled: Boolean = true,
     // Size & Shape Calibration (dp)
     val idleWidth: Float = 170f,
     val idleHeight: Float = 52f,
@@ -101,6 +108,13 @@ object IslandConfigStore {
             enabled = prefs.getBoolean("enabled", true),
             offsetX = prefs.getFloat("offsetX", 0f),
             offsetY = prefs.getFloat("offsetY", 6f),
+            autoFitCameraCutout = prefs.getBoolean("autoFitCameraCutout", true),
+            cameraCutoutWidthDp = prefs.getFloat("cameraCutoutWidthDp", 32f).coerceIn(18f, 72f),
+            cameraCutoutHeightDp = prefs.getFloat("cameraCutoutHeightDp", 14f).coerceIn(6f, 36f),
+            cameraCutoutOffsetXDp = prefs.getFloat("cameraCutoutOffsetXDp", 0f).coerceIn(-100f, 100f),
+            cameraCutoutOffsetYDp = prefs.getFloat("cameraCutoutOffsetYDp", 0f).coerceIn(-100f, 100f),
+            alwaysShowChargingPill = prefs.getBoolean("alwaysShowChargingPill", true),
+            rgbBorderEnabled = prefs.getBoolean("rgbBorderEnabled", true),
             idleWidth = idleWidth,
             idleHeight = idleHeight,
             compactWidth = prefs.getFloat("compactWidth", 212f),
@@ -162,6 +176,13 @@ object IslandConfigStore {
             putBoolean("enabled", updated.enabled)
             putFloat("offsetX", updated.offsetX)
             putFloat("offsetY", updated.offsetY)
+            putBoolean("autoFitCameraCutout", updated.autoFitCameraCutout)
+            putFloat("cameraCutoutWidthDp", updated.cameraCutoutWidthDp)
+            putFloat("cameraCutoutHeightDp", updated.cameraCutoutHeightDp)
+            putFloat("cameraCutoutOffsetXDp", updated.cameraCutoutOffsetXDp)
+            putFloat("cameraCutoutOffsetYDp", updated.cameraCutoutOffsetYDp)
+            putBoolean("alwaysShowChargingPill", updated.alwaysShowChargingPill)
+            putBoolean("rgbBorderEnabled", updated.rgbBorderEnabled)
             putFloat("idleWidth", updated.idleWidth)
             putFloat("idleHeight", updated.idleHeight)
             putFloat("compactWidth", updated.compactWidth)

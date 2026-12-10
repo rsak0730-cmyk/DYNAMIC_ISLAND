@@ -15,6 +15,7 @@ import com.ios27.island.IslandApplication
 import com.ios27.island.hardware.SystemTorchMonitor
 import com.ios27.island.stash.IslandDragController
 import com.ios27.island.stash.IslandStashRepository
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.BatteryManager
@@ -25,6 +26,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.platform.ComposeView
@@ -45,6 +48,7 @@ import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.LiveActivityItem
+import com.ios27.island.data.ChargingPhase
 import com.ios27.island.data.ForegroundAppInfo
 import com.ios27.island.ui.island.DynamicIslandOverlay
 import kotlinx.coroutines.CoroutineScope
@@ -68,16 +72,26 @@ class IslandOverlayService : AccessibilityService() {
     private var torchMonitor: SystemTorchMonitor? = null
     private var torchStateJob: kotlinx.coroutines.Job? = null
     private var lastChargingState: Boolean? = null
+    private var lastPersistentChargeKey: String? = null
     @Volatile private var lastForegroundPackage: String? = null
     @Volatile private var lastObservedAppPackage: String? = null
     private var foregroundIconJob: kotlinx.coroutines.Job? = null
     private var audioManager: AudioManager? = null
+    private var audioPlaybackDebounceJob: kotlinx.coroutines.Job? = null
     private lateinit var telemetryMonitor: DeviceTelemetryMonitor
     private var telemetryJob: kotlinx.coroutines.Job? = null
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            publishAudioFallback(configs.isNotEmpty())
+            val hasMediaUsage = configs.any { config ->
+                val usage = runCatching { config.audioAttributes.usage }.getOrDefault(-1)
+                usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
+            }
+            audioPlaybackDebounceJob?.cancel()
+            audioPlaybackDebounceJob = serviceScope.launch {
+                delay(120L)
+                publishAudioFallback(hasMediaUsage && audioManager?.isMusicActive == true)
+            }
         }
     }
 
@@ -205,7 +219,32 @@ class IslandOverlayService : AccessibilityService() {
                 telemetryMonitor = DeviceTelemetryMonitor(applicationContext)
                 telemetryMonitor.start()
                 telemetryJob = serviceScope.launch {
-                    telemetryMonitor.state.collect { IslandStateBus.setDeviceTelemetry(it) }
+                    telemetryMonitor.state.collect { telemetry ->
+                        IslandStateBus.setDeviceTelemetry(telemetry)
+                        val cfg = IslandConfigStore.config.value
+                        val chargeKey = if (cfg.enableBatteryModule && cfg.alwaysShowChargingPill && telemetry.isCharging) {
+                            "${telemetry.batteryPercent}:${telemetry.chargingPhase}"
+                        } else null
+                        if (chargeKey != lastPersistentChargeKey) {
+                            lastPersistentChargeKey = chargeKey
+                            if (chargeKey != null) {
+                                IslandStateBus.upsertActivity(
+                                    LiveActivityItem.SystemAlert(
+                                        id = "sys_charging_persistent",
+                                        category = "battery",
+                                        title = if (telemetry.chargingPhase == ChargingPhase.FULL) "Fully Charged" else "Charging",
+                                        detail = "${telemetry.batteryPercent}%",
+                                        percent = telemetry.batteryPercent,
+                                        accentHex = 0xFF34D399,
+                                        expiresAt = Long.MAX_VALUE
+                                    ),
+                                    autoShowCompact = false
+                                )
+                            } else {
+                                IslandStateBus.removeActivity("sys_charging_persistent")
+                            }
+                        }
+                    }
                 }
             }.onFailure { Log.w(TAG, "Device telemetry unavailable", it) }
             runCatching { registerSystemReceivers() }
@@ -240,8 +279,8 @@ class IslandOverlayService : AccessibilityService() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                x = (cfg.offsetX * density).toInt()
-                y = (cfg.offsetY * density).toInt()
+                x = ((cfg.offsetX + cfg.cameraCutoutOffsetXDp) * density).toInt()
+                y = ((cfg.offsetY + cfg.cameraCutoutOffsetYDp) * density).toInt()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -258,6 +297,38 @@ class IslandOverlayService : AccessibilityService() {
                 setContent { DynamicIslandOverlay() }
             }
             candidate = view
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                view.setOnApplyWindowInsetsListener { _, insets ->
+                    val current = IslandConfigStore.config.value
+                    val cutout = if (current.autoFitCameraCutout) insets.displayCutout?.boundingRects?.firstOrNull() else null
+                    if (cutout != null && cutout.width() > 0 && cutout.height() > 0) {
+                        val screenWidthDp = resources.displayMetrics.widthPixels / density
+                        val cutoutCenterOffsetDp = cutout.exactCenterX() / density - screenWidthDp / 2f
+                        val cutoutTopOffsetDp = cutout.top / density
+                        val cutoutWidthDp = (cutout.width() / density).coerceIn(18f, 72f)
+                        val cutoutHeightDp = (cutout.height() / density).coerceIn(6f, 36f)
+                        if (kotlin.math.abs(current.cameraCutoutOffsetXDp - cutoutCenterOffsetDp) > 0.5f ||
+                            kotlin.math.abs(current.cameraCutoutOffsetYDp - cutoutTopOffsetDp) > 0.5f ||
+                            kotlin.math.abs(current.cameraCutoutWidthDp - cutoutWidthDp) > 0.5f ||
+                            kotlin.math.abs(current.cameraCutoutHeightDp - cutoutHeightDp) > 0.5f
+                        ) {
+                            IslandConfigStore.update(applicationContext) {
+                                it.copy(
+                                    cameraCutoutOffsetXDp = cutoutCenterOffsetDp,
+                                    cameraCutoutOffsetYDp = cutoutTopOffsetDp,
+                                    cameraCutoutWidthDp = cutoutWidthDp,
+                                    cameraCutoutHeightDp = cutoutHeightDp
+                                )
+                            }
+                        }
+                        params.x = ((current.offsetX + cutoutCenterOffsetDp) * density).toInt()
+                        params.y = ((current.offsetY + cutoutTopOffsetDp) * density).toInt()
+                        if (view.isAttachedToWindow) runCatching { windowManager.updateViewLayout(view, params) }
+                    }
+                    insets
+                }
+                view.requestApplyInsets()
+            }
             val controller = IslandDragController(IslandStashRepository.get(applicationContext), serviceScope)
             controller.attach(view)
             windowManager.addView(view, params)
@@ -284,13 +355,14 @@ class IslandOverlayService : AccessibilityService() {
         serviceScope.launch {
             IslandConfigStore.config.collect { cfg ->
                 updateWindowPosition(cfg)
+                if (cfg.autoFitCameraCutout) overlayView?.requestApplyInsets()
                 updateSmartVisibility(cfg)
                 if (!cfg.enableForegroundAppIndicator) {
                     IslandStateBus.setForegroundApp(null)
                     lastForegroundPackage = null
                 }
                 if (!cfg.enableMediaModule) IslandStateBus.removeActivity("media_fallback")
-                else if (audioManager != null) publishAudioFallback(isMusicPlaybackActive())
+                else if (audioManager != null) audioPlaybackCallback.onPlaybackConfigChanged(audioManager?.activePlaybackConfigurations?.toMutableList() ?: mutableListOf())
             }
         }
         serviceScope.launch {
@@ -298,10 +370,13 @@ class IslandOverlayService : AccessibilityService() {
                 IslandStateBus.pruneExpiredAlerts()
                 val cfg = IslandConfigStore.config.value
                 val state = IslandStateBus.state.value
-                if (state.mode == IslandMode.EXPANDED && cfg.autoCollapseSeconds > 0f &&
-                    state.expandedAtMillis > 0L &&
-                    SystemClock.elapsedRealtime() - state.expandedAtMillis >= (cfg.autoCollapseSeconds * 1000).toLong()
-                ) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val autoPopExpired = state.autoCollapseAtElapsedMillis > 0L &&
+                    nowElapsed >= state.autoCollapseAtElapsedMillis
+                val userExpandExpired = state.autoCollapseAtElapsedMillis == 0L &&
+                    cfg.autoCollapseSeconds > 0f && state.expandedAtMillis > 0L &&
+                    nowElapsed - state.expandedAtMillis >= (cfg.autoCollapseSeconds * 1000).toLong()
+                if (state.mode == IslandMode.EXPANDED && (autoPopExpired || userExpandExpired)) {
                     IslandStateBus.setMode(IslandMode.COMPACT)
                 }
                 delay(250L)
@@ -423,7 +498,7 @@ class IslandOverlayService : AccessibilityService() {
             val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             audioManager = manager
             manager.registerAudioPlaybackCallback(audioPlaybackCallback, Handler(Looper.getMainLooper()))
-            publishAudioFallback(isMusicPlaybackActive())
+            audioPlaybackCallback.onPlaybackConfigChanged(manager.activePlaybackConfigurations.toMutableList())
         }
     }
 
@@ -485,9 +560,10 @@ class IslandOverlayService : AccessibilityService() {
             if (pkg.isNotBlank() && !isTransientSystemPackage(pkg)) {
                 lastObservedAppPackage = pkg
             }
-            if (pkg.isNotBlank() && !isTransientSystemPackage(pkg) && pkg != lastForegroundPackage && IslandConfigStore.config.value.enableForegroundAppIndicator) {
+            val config = IslandConfigStore.config.value
+            if (pkg.isNotBlank() && !isTransientSystemPackage(pkg) && pkg != lastForegroundPackage) {
                 lastForegroundPackage = pkg
-                if (::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
+                if (config.enableForegroundAppIndicator && ::telemetryMonitor.isInitialized) telemetryMonitor.updateForegroundPackage(pkg)
                 foregroundIconJob?.cancel()
                 foregroundIconJob = serviceScope.launch(Dispatchers.IO) {
                     val app = runCatching {
@@ -508,7 +584,22 @@ class IslandOverlayService : AccessibilityService() {
                     // PackageManager lookups can finish out of order when users switch apps
                     // rapidly. Never publish an icon that belongs to a stale window event.
                     if (pkg == lastForegroundPackage) {
-                        IslandStateBus.setForegroundApp(app)
+                        if (IslandConfigStore.config.value.enableForegroundAppIndicator) {
+                            IslandStateBus.setForegroundApp(app)
+                        }
+                        if (app != null) {
+                            IslandStateBus.upsertActivity(
+                                LiveActivityItem.SystemAlert(
+                                    id = "app_spark_${SystemClock.elapsedRealtime()}",
+                                    category = "app",
+                                    title = app.label,
+                                    detail = "Opened",
+                                    accentHex = 0xFF38BDF8,
+                                    expiresAt = System.currentTimeMillis() + 1_000L
+                                ),
+                                autoShowCompact = true
+                            )
+                        }
                         if (app == null) lastForegroundPackage = null // Retry if PackageManager temporarily failed.
                     }
                 }
@@ -527,6 +618,8 @@ class IslandOverlayService : AccessibilityService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(systemEventReceiver) }
         runCatching { audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback) }
+        audioPlaybackDebounceJob?.cancel()
+        audioPlaybackDebounceJob = null
         audioManager = null
         torchStateJob?.cancel()
         torchStateJob = null

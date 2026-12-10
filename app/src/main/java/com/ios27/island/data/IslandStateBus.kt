@@ -23,6 +23,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val isPlaying: Boolean,
         val positionMs: Long,
         val durationMs: Long,
+        val lastPositionUpdateTimeMs: Long = 0L,
+        val playbackSpeed: Float = 1f,
         val albumArt: Bitmap? = null,
         val dominantColor: Long = 0xFF38BDF8,
         val contentIntent: PendingIntent? = null
@@ -82,7 +84,8 @@ sealed class LiveActivityItem(open val id: String, open val priority: Int) {
         val subtitle: String,
         val progress: Float, // 0f..1f
         val contentIntent: PendingIntent? = null,
-        val silenceExpiresAtMillis: Long? = null
+        val silenceExpiresAtMillis: Long? = null,
+        val isIndeterminate: Boolean = false
     ) : LiveActivityItem(id, priority = 50)
 
     data class SystemAlert(
@@ -129,6 +132,7 @@ data class DeviceTelemetry(
 data class IslandUiState(
     val mode: IslandMode = IslandMode.IDLE,
     val activities: List<LiveActivityItem> = emptyList(),
+    val tuckedMiniPillIds: Set<String> = emptySet(),
     val activeIndex: Int = 0,
     val isHiddenBySmartRule: Boolean = false,
     val isTorchOn: Boolean = false,
@@ -137,6 +141,7 @@ data class IslandUiState(
     val dropPreviewLabel: String? = null,
     val activityRevision: Long = 0L,
     val expandedAtMillis: Long = 0L,
+    val autoCollapseAtElapsedMillis: Long = 0L,
     val deviceTelemetry: DeviceTelemetry = DeviceTelemetry()
 ) {
     val primaryActivity: LiveActivityItem?
@@ -165,6 +170,12 @@ object IslandStateBus {
     fun upsertActivity(item: LiveActivityItem, autoShowCompact: Boolean = true) {
         _state.update { current ->
             val selectedId = current.primaryActivity?.id
+            val isNewActivity = current.activities.none { it.id == item.id }
+            val isBigActivity = item is LiveActivityItem.NotificationBanner ||
+                item is LiveActivityItem.SystemAlert || item is LiveActivityItem.OtpCode ||
+                item is LiveActivityItem.DeliveryTracker || item is LiveActivityItem.SportsScore ||
+                item is LiveActivityItem.ProgressTask
+            val autoPop = isNewActivity && autoShowCompact && isBigActivity && current.mode != IslandMode.EXPANDED
             val filtered = current.activities.filterNot { it.id == item.id }
             val sorted = (filtered + item).sortedWith(
                 compareByDescending<LiveActivityItem> { activity ->
@@ -175,15 +186,22 @@ object IslandStateBus {
             )
             val nextMode = when {
                 current.mode == IslandMode.EXPANDED -> current.mode
+                autoPop -> IslandMode.EXPANDED
                 autoShowCompact -> IslandMode.COMPACT
                 else -> current.mode
             }
+            val nowElapsed = SystemClock.elapsedRealtime()
             current.copy(
                 activities = sorted,
                 activeIndex = sorted.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
                 mode = nextMode,
                 activityRevision = current.activityRevision + 1,
-                expandedAtMillis = if (current.mode == IslandMode.EXPANDED) SystemClock.elapsedRealtime() else current.expandedAtMillis
+                expandedAtMillis = if (autoPop || current.mode == IslandMode.EXPANDED) nowElapsed else current.expandedAtMillis,
+                autoCollapseAtElapsedMillis = when {
+                    autoPop -> nowElapsed + 1_000L
+                    current.mode == IslandMode.EXPANDED -> current.autoCollapseAtElapsedMillis
+                    else -> 0L
+                }
             )
         }
     }
@@ -195,10 +213,12 @@ object IslandStateBus {
             val nextMode = if (remaining.isEmpty()) IslandMode.IDLE else current.mode
             current.copy(
                 activities = remaining,
+                tuckedMiniPillIds = current.tuckedMiniPillIds - id,
                 activeIndex = remaining.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0,
                 mode = nextMode,
                 activityRevision = current.activityRevision + 1,
-                expandedAtMillis = if (nextMode == IslandMode.EXPANDED) current.expandedAtMillis else 0L
+                expandedAtMillis = if (nextMode == IslandMode.EXPANDED) current.expandedAtMillis else 0L,
+                autoCollapseAtElapsedMillis = if (nextMode == IslandMode.EXPANDED) current.autoCollapseAtElapsedMillis else 0L
             )
         }
     }
@@ -233,6 +253,7 @@ object IslandStateBus {
             } else mode
             current.copy(
                 mode = resolved,
+                autoCollapseAtElapsedMillis = 0L,
                 expandedAtMillis = when {
                     resolved != IslandMode.EXPANDED -> 0L
                     current.mode != IslandMode.EXPANDED -> SystemClock.elapsedRealtime()
@@ -249,6 +270,21 @@ object IslandStateBus {
             if (current.activities.size <= 1) return@update current
             val next = (current.activeIndex + delta).mod(current.activities.size)
             current.copy(activeIndex = next)
+        }
+    }
+
+    fun selectActivity(id: String) {
+        _state.update { current ->
+            val index = current.activities.indexOfFirst { it.id == id }
+            if (index < 0) current else current.copy(activeIndex = index)
+        }
+        setMode(IslandMode.EXPANDED)
+    }
+
+    fun tuckMiniPill(id: String) {
+        _state.update { current ->
+            if (current.activities.none { it.id == id }) current
+            else current.copy(tuckedMiniPillIds = current.tuckedMiniPillIds + id)
         }
     }
 

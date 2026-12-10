@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -20,6 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -70,6 +74,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,8 +87,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -142,8 +150,22 @@ fun DynamicIslandOverlay() {
         stiffness = cfg.springPreset.stiffness
     )
     val primary = ui.primaryActivity
-    val secondary = ui.secondaryActivity
-    val showSplitBubble = ui.mode == IslandMode.COMPACT && secondary != null
+    val miniActivities = ui.activities.filterNot { it.id == primary?.id || it.id in ui.tuckedMiniPillIds }.take(5)
+    val miniActivityKey = miniActivities.map { it.id }
+    var miniPillsVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(miniActivityKey) {
+        if (miniActivityKey.isEmpty()) {
+            miniPillsVisible = false
+        } else {
+            while (true) {
+                miniPillsVisible = true
+                delay(1_000L)
+                miniPillsVisible = false
+                delay(2_000L)
+            }
+        }
+    }
+    val showMiniPills = ui.mode == IslandMode.COMPACT && miniActivities.isNotEmpty() && miniPillsVisible
     val pixelEffect = if (pixelConfig.autoAdaptive) when {
         ui.isReceivingDrop -> PixelAnimationKind.MATRIX_RAIN
         ui.deviceTelemetry.isCharging -> PixelAnimationKind.CHARGE_FILL
@@ -192,18 +214,28 @@ fun DynamicIslandOverlay() {
     val animHeight by animateDpAsState(targetHeight + if (cfg.largeTouchTargets) 8.dp else 0.dp, springSpecDp, label = "islandHeight")
     val animCorner by animateDpAsState(targetCorner, springSpecDp, label = "islandCorner")
 
-    val accentColor = remember(primary, cfg.accentColorHex, ui.deviceTelemetry.rimColorHex) {
-        when (primary) {
+    val accentColor = remember(primary, cfg.accentColorHex, ui.deviceTelemetry.rimColorHex, ui.deviceTelemetry.isCharging) {
+        val base = when (primary) {
             is LiveActivityItem.Media -> Color(primary.dominantColor)
             is LiveActivityItem.AudioIndicator -> Color(cfg.accentColorHex)
             is LiveActivityItem.SystemAlert -> if (primary.category == "battery") Color(ui.deviceTelemetry.rimColorHex) else Color(primary.accentHex)
             is LiveActivityItem.NotificationBanner -> if (primary.isCall) Color(0xFF34D399) else Color(cfg.accentColorHex)
             else -> Color(cfg.accentColorHex)
         }
+        lerpColor(base, Color(ui.deviceTelemetry.rimColorHex), if (ui.deviceTelemetry.isCharging) 0.2f else 0f)
     }
 
     // Animated specular shimmer for iOS 27 Liquid Glass feel
     val infiniteTransition = rememberInfiniteTransition(label = "liquidShimmer")
+    val rgbAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rgbBorderAngle"
+    )
     val shimmerShift by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -227,7 +259,17 @@ fun DynamicIslandOverlay() {
             horizontalArrangement = Arrangement.spacedBy(cfg.splitBubbleGap.dp)
         ) {
             // Main Morphing Liquid Capsule
-            val shape = RoundedCornerShape(animCorner)
+            val density = LocalDensity.current
+            val shape: Shape = if (ui.mode == IslandMode.IDLE) {
+                cameraAttachedCollarShape(
+                    notchWidthPx = with(density) { cfg.cameraCutoutWidthDp.dp.toPx() },
+                    notchDepthPx = with(density) { cfg.cameraCutoutHeightDp.dp.toPx() },
+                    cornerRadiusPx = with(density) { animCorner.toPx() }
+                )
+            } else RoundedCornerShape(animCorner)
+            val rgbBorderColors = remember(rgbAngle) {
+                List(7) { index -> Color.hsv((lerp(0f, 360f, rgbAngle / 360f) + index * 60f) % 360f, 1f, 1f) }
+            }
             Box(
                 modifier = Modifier
                     .width(animWidth)
@@ -247,6 +289,7 @@ fun DynamicIslandOverlay() {
                     )
                     .then(
                         when {
+                            ui.mode == IslandMode.IDLE && cfg.rgbBorderEnabled -> Modifier.border(with(density) { 1f.toDp() }, Brush.sweepGradient(rgbBorderColors), shape)
                             cfg.highContrastControls -> Modifier.border(1.5.dp, Color.White, shape)
                             cfg.themeStyle == IslandThemeStyle.PITCH_BLACK -> Modifier.border(1.dp, Color.White.copy(alpha = 0.92f), shape)
                             pixelConfig.displayMode == PixelDisplayMode.FULL_PIXEL -> Modifier.border(1.dp, accentColor.copy(alpha = 0.74f), shape)
@@ -414,64 +457,57 @@ fun DynamicIslandOverlay() {
                 }
             }
 
-            // Dual-Activity Detached Split Bubble (iOS 27 Multi-Tasking)
             AnimatedVisibility(
-                visible = showSplitBubble,
-                enter = scaleIn(spring(dampingRatio = 0.56f, stiffness = 360f)) + fadeIn(),
+                visible = showMiniPills,
+                enter = slideInHorizontally(initialOffsetX = { -it / 2 }, animationSpec = spring(dampingRatio = 0.56f, stiffness = 360f)) +
+                    scaleIn(spring(dampingRatio = 0.56f, stiffness = 360f)) + fadeIn(),
                 exit = scaleOut(tween(160)) + fadeOut()
             ) {
-                val bubbleSize = (cfg.idleHeight + 6f).dp
-                val showChargingSecondary = secondary is LiveActivityItem.SystemAlert && secondary.category == "battery" &&
-                    (ui.deviceTelemetry.isCharging || ui.deviceTelemetry.chargingPhase == ChargingPhase.UNPLUGGING)
-                val bubbleWidth = when {
-                    secondary is LiveActivityItem.NotificationBanner -> 112.dp
-                    showChargingSecondary -> 142.dp
-                    else -> bubbleSize
-                }
-                val bubbleShape = RoundedCornerShape(bubbleSize / 2)
-                Box(
-                    modifier = Modifier
-                        .width(bubbleWidth)
-                        .height(bubbleSize)
-                        .shadow(
-                            8.dp, bubbleShape,
-                            ambientColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.16f) else Color.Black,
-                            spotColor = if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Color.White.copy(alpha = 0.24f) else Color.Black
-                        )
-                        .clip(bubbleShape)
-                        .then(if (showChargingSecondary) Modifier else Modifier.background(liquidBackgroundBrush(cfg, accentColor, shimmerShift)))
-                        .then(
-                            if (showChargingSecondary) Modifier
-                            else if (cfg.themeStyle == IslandThemeStyle.PITCH_BLACK) Modifier.border(1.dp, Color.White.copy(alpha = 0.92f), bubbleShape)
-                            else Modifier.border(1.1.dp, liquidRimBrush(cfg, accentColor, shimmerShift), bubbleShape)
-                        )
-                        .clickable {
-                            if (cfg.enableHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            IslandStateBus.cycleActivity(1)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (secondary is LiveActivityItem.NotificationBanner) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                if (secondary.isCall) Icons.Rounded.Call else Icons.Rounded.Notifications,
-                                contentDescription = "Notification",
-                                tint = if (secondary.isCall) Color(0xFF34D399) else accentColor,
-                                modifier = Modifier.size(15.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    miniActivities.forEachIndexed { index, activity ->
+                        if (index == 0) {
+                            Box(
+                                Modifier.width(4.dp).height(8.dp).clip(RoundedCornerShape(50))
+                                    .background(Color(0xF2080A10))
                             )
-                            Text(secondary.title, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                    } else {
-                        SecondaryBubbleIcon(item = secondary, accent = accentColor)
+                        MiniActivityPill(
+                            item = activity,
+                            accent = accentColor,
+                            onClick = { IslandStateBus.selectActivity(activity.id) }
+                        )
                     }
                 }
             }
         }
     }
+}
+
+private fun cameraAttachedCollarShape(
+    notchWidthPx: Float,
+    notchDepthPx: Float,
+    cornerRadiusPx: Float
+): Shape = GenericShape { size, _ ->
+    val width = size.width
+    val height = size.height
+    val radius = cornerRadiusPx.coerceAtMost(height / 2f).coerceAtMost(width / 2f)
+    val notchWidth = notchWidthPx.coerceIn(0f, width * 0.6f)
+    val notchDepth = notchDepthPx.coerceIn(0f, height * 0.45f)
+    val center = width / 2f
+    moveTo(0f, radius)
+    quadraticTo(0f, 0f, radius, 0f)
+    lineTo(center - notchWidth / 2f, 0f)
+    lineTo(center - notchWidth / 2f, notchDepth * 0.55f)
+    quadraticTo(center - notchWidth / 2f, notchDepth, center, notchDepth)
+    quadraticTo(center + notchWidth / 2f, notchDepth, center + notchWidth / 2f, notchDepth * 0.55f)
+    lineTo(center + notchWidth / 2f, 0f)
+    lineTo(width - radius, 0f)
+    quadraticTo(width, 0f, width, radius)
+    lineTo(width, height - radius)
+    quadraticTo(width, height, width - radius, height)
+    lineTo(radius, height)
+    quadraticTo(0f, height, 0f, height - radius)
+    close()
 }
 
 private fun liquidBackgroundBrush(cfg: IslandConfig, accent: Color, shift: Float): Brush {
@@ -754,6 +790,14 @@ private fun ExpandedActivityContent(
         return
     }
 
+    var mediaClockElapsed by remember(item.id) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(item.id, (item as? LiveActivityItem.Media)?.isPlaying) {
+        while (item is LiveActivityItem.Media && item.isPlaying) {
+            mediaClockElapsed = SystemClock.elapsedRealtime()
+            delay(250L)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -792,7 +836,11 @@ private fun ExpandedActivityContent(
                 }
 
                 // Interactive Scrub / Seek Bar
-                val progress = (item.positionMs.toFloat() / item.durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                val duration = item.durationMs.coerceAtLeast(1L)
+                val livePosition = if (item.isPlaying && item.lastPositionUpdateTimeMs > 0L) {
+                    item.positionMs + ((mediaClockElapsed - item.lastPositionUpdateTimeMs).coerceAtLeast(0L) * item.playbackSpeed).toLong()
+                } else item.positionMs
+                val progress = (livePosition.coerceIn(0L, duration).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                 Slider(
                     value = progress,
                     onValueChange = { fraction ->
@@ -898,8 +946,12 @@ private fun ExpandedActivityContent(
                     Text(item.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(item.subtitle, color = accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
-                        Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).fillMaxSize().clip(CircleShape).background(accent))
+                    if (item.isIndeterminate) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp).align(Alignment.End), color = accent, strokeWidth = 2.dp)
+                    } else {
+                        Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
+                            Box(Modifier.fillMaxWidth(item.progress.coerceIn(0f, 1f)).fillMaxSize().clip(CircleShape).background(accent))
+                        }
                     }
                 }
             }
@@ -944,7 +996,7 @@ private fun ExpandedActivityContent(
 }
 
 @Composable
-private fun SecondaryBubbleIcon(item: LiveActivityItem?, accent: Color) {
+internal fun SecondaryBubbleIcon(item: LiveActivityItem?, accent: Color) {
     when (item) {
         is LiveActivityItem.Media -> Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(16.dp))
         is LiveActivityItem.AudioIndicator -> AnimatedAudioWaveform(isPlaying = item.isPlaying, color = accent)

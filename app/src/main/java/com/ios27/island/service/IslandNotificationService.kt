@@ -13,6 +13,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandStateBus
@@ -108,6 +109,8 @@ class IslandNotificationService : NotificationListenerService() {
                 isPlaying = isPlaying,
                 positionMs = position,
                 durationMs = duration,
+                lastPositionUpdateTimeMs = pb?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
+                playbackSpeed = pb?.playbackSpeed ?: 0f,
                 albumArt = art,
                 dominantColor = sampleDominantColor(art),
                 contentIntent = controller.sessionActivity
@@ -154,7 +157,7 @@ class IslandNotificationService : NotificationListenerService() {
         if (title.isEmpty() && text.isEmpty()) return
 
         val combinedText = "$title $text".trim()
-        val codePattern = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
+        val codePattern = Regex("(?<!\\d)\\d{4,6}(?!\\d)")
         val otpKeyword = Regex("(?i)\\b(otp|one.?time|verification code|auth(?:entication)? code)\\b")
         if (otpKeyword.containsMatchIn(combinedText)) {
             val code = codePattern.find(combinedText)?.value
@@ -211,12 +214,33 @@ class IslandNotificationService : NotificationListenerService() {
         }
 
         val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val mapsNavigation = statusBarNotif.packageName == "com.google.android.apps.maps" && isOngoing
+        if (mapsNavigation && cfg.enableProgressActivities) {
+            IslandStateBus.upsertActivity(
+                LiveActivityItem.ProgressTask(
+                    id = statusBarNotif.key,
+                    packageName = statusBarNotif.packageName,
+                    title = "Google Maps navigation",
+                    subtitle = combinedText.take(120),
+                    progress = 0f,
+                    contentIntent = notif.contentIntent,
+                    silenceExpiresAtMillis = System.currentTimeMillis() + 2_000L,
+                    isIndeterminate = true
+                )
+            )
+            return
+        }
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, -1)
 
         // 1. Live Progress / Timer / Delivery / Navigation Activity
-        if (cfg.enableProgressActivities && isOngoing && progress >= 0 && progressMax > 0) {
-            val fraction = (progress.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
+        val hasProgressData = extras.containsKey(Notification.EXTRA_PROGRESS) ||
+            extras.containsKey(Notification.EXTRA_PROGRESS_MAX)
+        val indeterminateProgress = hasProgressData && progressMax <= 0
+        if (cfg.enableProgressActivities && isOngoing && hasProgressData &&
+            (indeterminateProgress || (progress >= 0 && progressMax > 0))
+        ) {
+            val fraction = if (indeterminateProgress) 0f else (progress.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
             IslandStateBus.upsertActivity(
                 LiveActivityItem.ProgressTask(
                     id = statusBarNotif.key,
@@ -225,7 +249,8 @@ class IslandNotificationService : NotificationListenerService() {
                     subtitle = text.ifEmpty { "${(fraction * 100).toInt()}%" },
                     progress = fraction,
                     contentIntent = notif.contentIntent,
-                    silenceExpiresAtMillis = System.currentTimeMillis() + 2_000L
+                    silenceExpiresAtMillis = System.currentTimeMillis() + 2_000L,
+                    isIndeterminate = indeterminateProgress
                 )
             )
             return

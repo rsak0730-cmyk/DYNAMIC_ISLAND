@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import com.ios27.island.IslandApplication
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
+import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
 import com.ios27.island.data.IslandThemeStyle
 import com.ios27.island.data.SpringPhysicsPreset
@@ -180,6 +182,48 @@ fun IslandCustomizerDashboard() {
                 )
             }
 
+            GlassCard(title = "Live Pill Preview · Galaxy A14", icon = Icons.Rounded.AutoAwesome, accent = accent) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xFF050609))
+                            .border(1.dp, Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)), RoundedCornerShape(24.dp))
+                            .clickable { IslandStateBus.setMode(IslandMode.IDLE) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(4) { index ->
+                                Box(Modifier.width(3.dp).height((8 + index * 3).dp).clip(RoundedCornerShape(2.dp)).background(accent))
+                            }
+                            Text("Default Collar", color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF080A10))
+                            .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                if (IslandStateBus.state.value.activities.isEmpty()) IslandStateBus.triggerDemoMusic()
+                                IslandStateBus.setMode(IslandMode.EXPANDED)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Extended Quick Hub", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text("Tap either preview to switch the live overlay state.", color = Color(0xFFA7AFBA), fontSize = 11.sp)
+            }
+
             PermissionManagerCard(
                 context = context,
                 accessibilityEnabled = accessibilityEnabled,
@@ -246,6 +290,15 @@ fun IslandCustomizerDashboard() {
                     }
                 }
 
+                ToggleRow("Auto-fit Galaxy camera cutout", cfg.autoFitCameraCutout, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(autoFitCameraCutout = v) }
+                }
+                LabeledSlider("Camera collar width", cfg.cameraCutoutWidthDp, 18f..72f, "${cfg.cameraCutoutWidthDp.roundToInt()} dp", accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(cameraCutoutWidthDp = v) }
+                }
+                LabeledSlider("Camera collar depth", cfg.cameraCutoutHeightDp, 6f..36f, "${cfg.cameraCutoutHeightDp.roundToInt()} dp", accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(cameraCutoutHeightDp = v) }
+                }
                 LabeledSlider("Horizontal Position (X)", cfg.offsetX, -180f..180f, "${cfg.offsetX.roundToInt()} dp", accent) { v ->
                     IslandConfigStore.update(context) { it.copy(offsetX = v) }
                 }
@@ -327,6 +380,12 @@ fun IslandCustomizerDashboard() {
                 }
                 ToggleRow("Keep Idle Pill Visible Around Camera", cfg.showIdlePill, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(showIdlePill = v) }
+                }
+                ToggleRow("RGB camera-collar border", cfg.rgbBorderEnabled, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(rgbBorderEnabled = v) }
+                }
+                ToggleRow("Persistent charging indicator", cfg.alwaysShowChargingPill, accent) { v ->
+                    IslandConfigStore.update(context) { it.copy(alwaysShowChargingPill = v) }
                 }
                 ToggleRow("Tactile Haptic Feedback", cfg.enableHaptics, accent) { v ->
                     IslandConfigStore.update(context) { it.copy(enableHaptics = v) }

@@ -30,6 +30,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -426,6 +427,13 @@ class IslandOverlayService : AccessibilityService() {
                     IslandStateBus.setMode(if (cur.activities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
                 }
                 IslandGestureAction.OPEN_APP -> openActiveActivityApp()
+                IslandGestureAction.FLIP_CLOCK_GLANCE -> IslandStateBus.toggleClockGlance()
+                IslandGestureAction.MEDIA_VOLUME -> runCatching {
+                    (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                        .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                }
+                IslandGestureAction.NEXT_PREV_TRACK -> IslandStateBus.onMediaNext?.invoke()
+                IslandGestureAction.SCROLL_FEED_TOP -> rootInActiveWindow?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                 IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
                 IslandGestureAction.TAKE_SCREENSHOT -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

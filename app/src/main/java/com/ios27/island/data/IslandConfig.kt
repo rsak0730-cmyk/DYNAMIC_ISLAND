@@ -26,6 +26,10 @@ enum class IslandGestureAction(val label: String) {
     EXPAND_ISLAND("Expand / Toggle Island"),
     COLLAPSE_ISLAND("Collapse Island"),
     OPEN_APP("Open Active App"),
+    FLIP_CLOCK_GLANCE("Flip Clock Glance"),
+    MEDIA_VOLUME("Media Volume"),
+    NEXT_PREV_TRACK("Next / Previous Track"),
+    SCROLL_FEED_TOP("Scroll Feed to Top"),
     TOGGLE_FLASHLIGHT("Toggle Flashlight"),
     TAKE_SCREENSHOT("Take Screenshot"),
     LOCK_SCREEN("Lock Screen"),
@@ -67,7 +71,7 @@ data class IslandConfig(
     val soundOnCharging: Boolean = true,
     val soundOnSharing: Boolean = true,
     // Action Notch / Gesture Controls
-    val singleTapAction: IslandGestureAction = IslandGestureAction.OPEN_APP,
+    val singleTapAction: IslandGestureAction = IslandGestureAction.EXPAND_ISLAND,
     val doubleTapAction: IslandGestureAction = IslandGestureAction.TOGGLE_FLASHLIGHT,
     val longPressAction: IslandGestureAction = IslandGestureAction.EXPAND_ISLAND,
     val swipeUpAction: IslandGestureAction = IslandGestureAction.EXPAND_ISLAND,
@@ -139,7 +143,7 @@ object IslandConfigStore {
             soundOnCharging = prefs.getBoolean("soundOnCharging", true),
             soundOnSharing = prefs.getBoolean("soundOnSharing", true),
             singleTapAction = runCatching {
-                IslandGestureAction.valueOf(prefs.getString("singleTapAction", IslandGestureAction.OPEN_APP.name)!!)
+                IslandGestureAction.valueOf(prefs.getString("singleTapAction", IslandGestureAction.EXPAND_ISLAND.name)!!)
             }.getOrDefault(IslandGestureAction.OPEN_APP),
             doubleTapAction = runCatching {
                 IslandGestureAction.valueOf(prefs.getString("doubleTapAction", IslandGestureAction.TOGGLE_FLASHLIGHT.name)!!)

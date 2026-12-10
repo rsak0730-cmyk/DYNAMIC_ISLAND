@@ -201,7 +201,7 @@ fun DynamicIslandOverlay() {
             is LiveActivityItem.NotificationBanner -> 144.dp
             is LiveActivityItem.ProgressTask -> 132.dp
             is LiveActivityItem.SystemAlert -> 114.dp
-            null -> 124.dp
+            null -> 210.dp
         }
     }
 
@@ -413,6 +413,7 @@ fun DynamicIslandOverlay() {
                             isTorchOn = ui.isTorchOn,
                             foregroundApp = ui.foregroundApp.takeIf { cfg.enableForegroundAppIndicator },
                             telemetry = ui.deviceTelemetry,
+                            clockGlance = ui.isClockGlanceFlipped,
                             downloadActive = ui.activities.any { it is LiveActivityItem.ProgressTask },
                             audioActive = ui.deviceTelemetry.musicActive || ui.activities.any {
                                 (it is LiveActivityItem.Media && it.isPlaying) || it is LiveActivityItem.AudioIndicator
@@ -572,6 +573,7 @@ private fun IdlePillContent(
     isTorchOn: Boolean,
     foregroundApp: com.ios27.island.data.ForegroundAppInfo? = null,
     telemetry: DeviceTelemetry = DeviceTelemetry(),
+    clockGlance: Boolean = false,
     downloadActive: Boolean = false,
     audioActive: Boolean = false,
     compactLayout: Boolean = false,
@@ -614,7 +616,7 @@ private fun IdlePillContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = clockTime.format(if (compactLayout) compactTimeFormat else timeFormat),
+                text = if (clockGlance) clockTime.format(dateFormat) else clockTime.format(if (compactLayout) compactTimeFormat else timeFormat),
                 color = Color(0xFFF2F4F7),
                 fontSize = if (tinyLayout) 8.sp else if (compactLayout) 11.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -624,7 +626,7 @@ private fun IdlePillContent(
             )
             if (!compactLayout) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(clockTime.format(dateFormat), color = Color(0xFFA7AFBA), fontSize = 9.sp, maxLines = 1)
+                    Text(clockTime.format(if (clockGlance) compactTimeFormat else dateFormat), color = Color(0xFFA7AFBA), fontSize = 9.sp, maxLines = 1)
                     Icon(
                         Icons.Rounded.BatteryChargingFull,
                         contentDescription = if (telemetry.isCharging) "Charging" else "Battery",
@@ -784,9 +786,7 @@ private fun ExpandedActivityContent(
     onCollapse: () -> Unit
 ) {
     if (item == null) {
-        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            Text("No Active Live Activity", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-        }
+        QuickHubContent(telemetry = telemetry, accent = accent, onClose = onCollapse)
         return
     }
 

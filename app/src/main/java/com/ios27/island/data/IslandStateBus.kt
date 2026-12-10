@@ -136,6 +136,7 @@ data class IslandUiState(
     val activeIndex: Int = 0,
     val isHiddenBySmartRule: Boolean = false,
     val isTorchOn: Boolean = false,
+    val isClockGlanceFlipped: Boolean = false,
     val foregroundApp: ForegroundAppInfo? = null,
     val isReceivingDrop: Boolean = false,
     val dropPreviewLabel: String? = null,
@@ -294,6 +295,10 @@ object IslandStateBus {
 
     fun setTorchState(on: Boolean) {
         _state.update { it.copy(isTorchOn = on) }
+    }
+
+    fun toggleClockGlance() {
+        _state.update { it.copy(isClockGlanceFlipped = !it.isClockGlanceFlipped) }
     }
 
     fun setForegroundApp(app: ForegroundAppInfo?) {

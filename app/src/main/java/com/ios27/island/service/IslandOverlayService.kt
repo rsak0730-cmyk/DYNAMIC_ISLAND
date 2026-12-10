@@ -402,8 +402,8 @@ class IslandOverlayService : AccessibilityService() {
         val view = overlayView ?: return
         val params = layoutParams ?: return
         val density = resources.displayMetrics.density
-        params.x = (cfg.offsetX * density).toInt()
-        params.y = (cfg.offsetY * density).toInt()
+        params.x = ((cfg.offsetX + cfg.cameraCutoutOffsetXDp) * density).toInt()
+        params.y = ((cfg.offsetY + cfg.cameraCutoutOffsetYDp) * density).toInt()
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 

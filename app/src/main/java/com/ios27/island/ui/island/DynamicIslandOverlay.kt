@@ -98,6 +98,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -150,7 +151,12 @@ fun DynamicIslandOverlay() {
         stiffness = cfg.springPreset.stiffness
     )
     val primary = ui.primaryActivity
-    val miniActivities = ui.activities.filterNot { it.id == primary?.id || it.id in ui.tuckedMiniPillIds }.take(5)
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+    val miniPillCapacity = ((screenWidthDp - cfg.compactWidth - 36f - cfg.splitBubbleGap - 4f) / 35f)
+        .toInt().coerceIn(0, 5)
+    val miniActivities = ui.activities
+        .filterNot { it.id == primary?.id || it.id in ui.tuckedMiniPillIds }
+        .take(miniPillCapacity)
     val miniActivityKey = miniActivities.map { it.id }
     var miniPillsVisible by remember { mutableStateOf(true) }
     LaunchedEffect(miniActivityKey) {

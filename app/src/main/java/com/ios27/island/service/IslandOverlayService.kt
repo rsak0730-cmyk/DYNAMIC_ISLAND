@@ -363,7 +363,7 @@ class IslandOverlayService : AccessibilityService() {
 
     private fun handleBluetoothBattery(intent: Intent) {
         if (!IslandConfigStore.config.value.enableBluetoothBattery) return
-        val level = intent.getIntExtra(BluetoothDevice.EXTRA_BATTERY_LEVEL, -1)
+        val level = intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
         IslandStateBus.setBluetoothBattery(level.takeIf { it in 0..100 })
     }
 

@@ -412,7 +412,7 @@ private fun FeaturesPage(config: IslandConfig) {
             }
             RuleEditor(config)
         }
-        SectionCard("Phase 7 · Micro utilities and context") {
+        SectionCard("Phase 7 · Micro utilities and context", "Individually toggle the new utility, sensor, focus, and sharing modules") {
             SettingSwitch("OTP extraction and copy pill", config.enableOtpPill) { enabled -> IslandConfigStore.update(context) { cfg -> cfg.copy(enableOtpPill = enabled) } }
             SettingSwitch("Sleep timer in expanded music card", config.enableSleepTimer) { enabled -> IslandConfigStore.update(context) { cfg -> cfg.copy(enableSleepTimer = enabled) } }
             SettingSwitch("Download / transfer progress", config.enableDownloadProgress) { enabled -> IslandConfigStore.update(context) { cfg -> cfg.copy(enableDownloadProgress = enabled) } }

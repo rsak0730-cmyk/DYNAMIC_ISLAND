@@ -3,21 +3,27 @@ package com.ios27.island.service
 import android.accessibilityservice.AccessibilityService
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.platform.ComposeView
@@ -32,121 +38,66 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.ios27.island.data.ForegroundAppInfo
 import com.ios27.island.data.IslandConfig
 import com.ios27.island.data.IslandConfigStore
 import com.ios27.island.data.IslandGestureAction
 import com.ios27.island.data.IslandMode
 import com.ios27.island.data.IslandStateBus
-import com.ios27.island.data.LiveActivityItem
-import com.ios27.island.data.QuickAppShortcut
-import com.ios27.island.ui.island.DynamicIslandOverlay
+import com.ios27.island.data.TransientIslandAlert
+import com.ios27.island.sound.IslandSoundEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import java.util.Locale
 
+/** Accessibility-hosted overlay. Placement is exclusively controlled by offsetX/offsetY. */
 class IslandOverlayService : AccessibilityService() {
+    companion object {
+        private const val TAG = "IslandOverlayService"
+        private const val ALERT_DURATION_MS = 4_500L
+        private val financeFragments = listOf("bank", "upi", "wallet", "payments", "paytm", "phonepe", "gpay", "googlepay")
+    }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
     private var overlayView: ComposeView? = null
+    private var overlayLifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private val lifecycleOwner = OverlayLifecycleOwner()
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var torchEnabled = false
+    private var configJob: Job? = null
+    private var stateJob: Job? = null
+    private var timerJob: Job? = null
+    private var receiversRegistered = false
     private var lastChargingState: Boolean? = null
+    private var torchCameraId: String? = null
+    private var cameraManager: CameraManager? = null
+    private var lastForegroundPackage: String? = null
+    private var lastHomePackage: String? = null
 
-    private val bankingPackages = setOf(
-        "com.google.android.apps.nbu.paisa.user", // Google Pay
-        "com.phonepe.app",                        // PhonePe
-        "net.one97.paytm",                        // Paytm
-        "com.sbi.lotusintouch",                   // YONO SBI
-        "in.org.npci.upiapp",                     // BHIM
-        "com.csam.icici.bank.imobile",            // iMobile
-        "com.snapwork.hdfc"                       // HDFC Bank
-    )
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == torchCameraId || torchCameraId == null) IslandStateBus.setFlashlight(enabled)
+        }
 
-    private val systemEventReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val cfg = IslandConfigStore.config.value
-            when (intent?.action) {
-                Intent.ACTION_BATTERY_CHANGED -> {
-                    if (!cfg.enableBatteryModule) return
-                    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                    val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                        status == BatteryManager.BATTERY_STATUS_FULL
-                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                    val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
+        override fun onTorchModeUnavailable(cameraId: String) {
+            if (cameraId == torchCameraId) IslandStateBus.setFlashlight(false)
+        }
+    }
 
-                    if (lastChargingState != null && isCharging != lastChargingState && isCharging) {
-                        IslandStateBus.upsertActivity(
-                            LiveActivityItem.SystemAlert(
-                                id = "sys_battery",
-                                category = "battery",
-                                title = if (pct >= 100) "Fully Charged" else "Charging",
-                                detail = "$pct%",
-                                percent = pct,
-                                accentHex = 0xFF34D399,
-                                expiresAt = System.currentTimeMillis() + 3800L
-                            )
-                        )
-                    } else if (!isCharging && pct in 1..15 && lastChargingState == null) {
-                        IslandStateBus.upsertActivity(
-                            LiveActivityItem.SystemAlert(
-                                id = "sys_battery_low",
-                                category = "battery",
-                                title = "Low Battery",
-                                detail = "$pct% remaining",
-                                percent = pct,
-                                accentHex = 0xFFFB7185,
-                                expiresAt = System.currentTimeMillis() + 4000L
-                            )
-                        )
-                    }
-                    lastChargingState = isCharging
-                }
-
-                BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    if (!cfg.enableBluetoothModule) return
-                    val deviceName = runCatching {
-                        @Suppress("DEPRECATION")
-                        val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                        dev?.name ?: "Bluetooth Audio"
-                    }.getOrDefault("Bluetooth Connected")
-                    IslandStateBus.upsertActivity(
-                        LiveActivityItem.SystemAlert(
-                            id = "sys_bt",
-                            category = "bluetooth",
-                            title = deviceName,
-                            detail = "Connected",
-                            accentHex = 0xFF60A5FA,
-                            expiresAt = System.currentTimeMillis() + 3600L
-                        )
-                    )
-                }
-
-                AudioManager.RINGER_MODE_CHANGED_ACTION -> {
-                    if (!cfg.enableRingerModule) return
-                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    val (title, color) = when (am.ringerMode) {
-                        AudioManager.RINGER_MODE_SILENT -> "Silent Mode" to 0xFFFB7185
-                        AudioManager.RINGER_MODE_VIBRATE -> "Vibrate Only" to 0xFFFBBF24
-                        else -> "Ring Mode" to 0xFF34D399
-                    }
-                    IslandStateBus.upsertActivity(
-                        LiveActivityItem.SystemAlert(
-                            id = "sys_ringer",
-                            category = "ringer",
-                            title = title,
-                            detail = "Sound Profile",
-                            accentHex = color,
-                            expiresAt = System.currentTimeMillis() + 2600L
-                        )
-                    )
-                }
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_BATTERY_CHANGED -> handleBattery(intent)
+                BluetoothDevice.ACTION_ACL_CONNECTED -> handleBluetooth(intent, connected = true)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> handleBluetooth(intent, connected = false)
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> handleRingerMode()
             }
         }
     }
@@ -154,70 +105,243 @@ class IslandOverlayService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         IslandConfigStore.init(applicationContext)
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        lifecycleOwner.onCreate()
-        lifecycleOwner.onResume()
-
-        wireActionCallbacks()
-        loadQuickLauncherApps()
+        IslandSoundEngine.initialize(applicationContext)
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        installBusCallbacks()
+        attachOverlay()
         registerSystemReceivers()
-        attachOverlayWindow()
-        observeConfigAndTimers()
+        registerTorchObserver()
+        observeConfig()
+        observeState()
+        startHousekeeping()
+        updateSmartVisibility(IslandConfigStore.config.value)
     }
 
-    private fun attachOverlayWindow() {
-        val density = resources.displayMetrics.density
+    private fun attachOverlay() {
+        if (overlayView?.isAttachedToWindow == true) return
         val cfg = IslandConfigStore.config.value
-
+        val density = resources.displayMetrics.density
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = (cfg.offsetX * density).toInt()
             y = (cfg.offsetY * density).toInt()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            if (!cfg.enabled || IslandStateBus.state.value.smartHidden) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
-        layoutParams = params
-
+        val lifecycleOwner = OverlayLifecycleOwner().also { overlayLifecycleOwner = it }
         val view = ComposeView(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             clipChildren = false
             clipToPadding = false
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setContent {
-                DynamicIslandOverlay()
-            }
+            setContent { com.ios27.island.ui.island.DynamicIslandOverlay() }
         }
-
-        overlayView = view
-        runCatching { windowManager.addView(view, params) }
+        runCatching {
+            windowManager.addView(view, params)
+            overlayView = view
+            layoutParams = params
+            applyOverlayVisibility(cfg)
+        }.onFailure {
+            Log.e(TAG, "Unable to attach accessibility overlay", it)
+            runCatching { view.disposeComposition() }
+        }
     }
 
-    private fun observeConfigAndTimers() {
-        serviceScope.launch {
+    private fun observeConfig() {
+        configJob?.cancel()
+        configJob = serviceScope.launch {
             IslandConfigStore.config.collect { cfg ->
+                IslandStateBus.refreshAutoCollapseDeadline()
                 updateWindowPosition(cfg)
+                updateSmartVisibility(cfg)
+                applyOverlayVisibility(cfg)
             }
         }
-        serviceScope.launch {
+    }
+
+    private fun observeState() {
+        stateJob?.cancel()
+        stateJob = serviceScope.launch {
+            IslandStateBus.state.collect {
+                applyOverlayVisibility(IslandConfigStore.config.value)
+            }
+        }
+    }
+
+    private fun startHousekeeping() {
+        timerJob?.cancel()
+        timerJob = serviceScope.launch {
             while (isActive) {
                 IslandStateBus.pruneExpiredAlerts()
-                delay(500L)
+                val state = IslandStateBus.state.value
+                if (state.mode != IslandMode.IDLE && state.autoCollapseAtElapsedMillis > 0L &&
+                    SystemClock.elapsedRealtime() >= state.autoCollapseAtElapsedMillis
+                ) IslandStateBus.setMode(
+                    if (state.persistentActivities.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT,
+                    userInitiated = false
+                )
+                delay(250L)
             }
         }
+    }
+
+    private fun installBusCallbacks() {
+        IslandStateBus.onToggleFlashlight = ::toggleFlashlight
+        IslandStateBus.onExecuteGesture = ::executeGesture
+        IslandStateBus.onLaunchPackage = ::launchPackage
+        IslandStateBus.onOpenLauncher = {
+            IslandStateBus.recordUserInteraction()
+            IslandStateBus.openQuickLauncher()
+        }
+        IslandStateBus.onModeChanged = { old, new ->
+            val effect = when {
+                old != IslandMode.EXPANDED && new == IslandMode.EXPANDED -> IslandSoundEngine.Effect.OPEN
+                old == IslandMode.EXPANDED && new != IslandMode.EXPANDED -> IslandSoundEngine.Effect.CLOSE
+                else -> null
+            }
+            effect?.let { IslandSoundEngine.play(applicationContext, it) }
+        }
+    }
+
+    private fun executeGesture(action: IslandGestureAction) {
+        IslandStateBus.recordUserInteraction()
+        when (action) {
+            IslandGestureAction.TOGGLE_EXPANDED -> {
+                val current = IslandStateBus.state.value.mode
+                IslandStateBus.setMode(if (current == IslandMode.EXPANDED) IslandMode.COMPACT else IslandMode.EXPANDED)
+            }
+            IslandGestureAction.COLLAPSE -> {
+                val state = IslandStateBus.state.value
+                IslandStateBus.setMode(if (state.persistentActivities.isEmpty() && state.transientAlerts.isEmpty()) IslandMode.IDLE else IslandMode.COMPACT)
+            }
+            IslandGestureAction.OPEN_APP -> IslandStateBus.state.value.foregroundApp?.packageName?.let(::launchPackage)
+            IslandGestureAction.OPEN_LAUNCHER -> IslandStateBus.onOpenLauncher?.invoke()
+            IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
+            IslandGestureAction.NEXT_ACTIVITY, IslandGestureAction.PREVIOUS_ACTIVITY -> IslandStateBus.cycleActivity(if (action == IslandGestureAction.NEXT_ACTIVITY) 1 else -1)
+        }
+    }
+
+    private fun launchPackage(packageName: String) {
+        runCatching {
+            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        }.onFailure { Log.w(TAG, "Could not launch $packageName", it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerSystemReceivers() {
+        if (receiversRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(systemReceiver, filter, Context.RECEIVER_EXPORTED)
+            else registerReceiver(systemReceiver, filter)
+            receiversRegistered = true
+        }.onFailure { Log.w(TAG, "Could not register system-event receiver", it) }
+    }
+
+    private fun handleBattery(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val percent = if (level >= 0) (level * 100 / scale).coerceIn(0, 100) else IslandStateBus.state.value.batteryPercent
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val charging = plugged != 0
+        IslandStateBus.setBattery(percent, charging, plugged)
+        val previous = lastChargingState
+        lastChargingState = charging
+        if (previous != null && previous != charging && IslandConfigStore.config.value.enableBatteryModule) {
+            val connected = charging
+            val cfg = IslandConfigStore.config.value
+            if (cfg.soundEffectsEnabled && cfg.soundOnCharging) {
+                IslandSoundEngine.play(applicationContext, if (connected) IslandSoundEngine.Effect.CHARGE_CONNECT else IslandSoundEngine.Effect.CHARGE_DISCONNECT)
+            }
+            showSystemAlert(
+                id = "battery-event",
+                title = if (connected) "Charging" else "Charger disconnected",
+                message = if (connected) "Battery $percent%" else "Battery $percent% · unplugged",
+                sound = false
+            )
+        }
+    }
+
+    private fun handleBluetooth(intent: Intent, connected: Boolean) {
+        if (!IslandConfigStore.config.value.enableBluetoothModule) return
+        val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
+        val name = runCatching { device?.name }.getOrNull()?.takeIf(String::isNotBlank) ?: "Bluetooth device"
+        IslandStateBus.setBluetooth(connected, if (connected) name else null)
+        showSystemAlert(
+            id = "bluetooth-event",
+            title = if (connected) "Bluetooth connected" else "Bluetooth disconnected",
+            message = name,
+            sound = true
+        )
+    }
+
+    private fun handleRingerMode() {
+        val manager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val mode = manager.ringerMode
+        IslandStateBus.setRingerMode(mode)
+        if (!IslandConfigStore.config.value.enableRingerModule) return
+        val label = when (mode) {
+            AudioManager.RINGER_MODE_SILENT -> "Silent mode"
+            AudioManager.RINGER_MODE_VIBRATE -> "Vibrate mode"
+            else -> "Ring mode"
+        }
+        showSystemAlert("ringer-event", label, "Sound profile changed", sound = true)
+    }
+
+    private fun showSystemAlert(id: String, title: String, message: String, sound: Boolean) {
+        IslandStateBus.addNotification(
+            TransientIslandAlert(
+                id = "system:$id",
+                packageName = packageName,
+                title = title,
+                message = message,
+                appLabel = getString(com.ios27.island.R.string.app_name),
+                expiresAtMillis = SystemClock.elapsedRealtime() + ALERT_DURATION_MS
+            )
+        )
+        if (sound && IslandConfigStore.config.value.soundEffectsEnabled && IslandConfigStore.config.value.soundOnSystemEvents) {
+            IslandSoundEngine.play(applicationContext, IslandSoundEngine.Effect.SYSTEM_EVENT)
+        }
+    }
+
+    private fun registerTorchObserver() {
+        cameraManager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        val manager = cameraManager ?: return
+        torchCameraId = runCatching {
+            manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()
+        runCatching { manager.registerTorchCallback(torchCallback, mainHandler) }
+            .onFailure { Log.i(TAG, "Torch callback unavailable until camera permission is granted", it) }
+    }
+
+    private fun toggleFlashlight() {
+        val manager = cameraManager ?: return
+        val cameraId = torchCameraId ?: return
+        val next = !IslandStateBus.state.value.flashlightOn
+        runCatching { manager.setTorchMode(cameraId, next) }
+            .onFailure { Log.w(TAG, "Flashlight toggle failed; check camera permission", it) }
     }
 
     private fun updateWindowPosition(cfg: IslandConfig) {
@@ -227,183 +351,130 @@ class IslandOverlayService : AccessibilityService() {
         params.x = (cfg.offsetX * density).toInt()
         params.y = (cfg.offsetY * density).toInt()
         runCatching { windowManager.updateViewLayout(view, params) }
+            .onFailure { Log.w(TAG, "Overlay position update failed", it) }
     }
 
-    private fun wireActionCallbacks() {
-        IslandStateBus.onExecuteGesture = { action ->
-            when (action) {
-                IslandGestureAction.EXPAND_ISLAND -> {
-                    val cur = IslandStateBus.state.value
-                    IslandStateBus.setMode(
-                        if (cur.mode == IslandMode.EXPANDED) IslandMode.COMPACT else IslandMode.EXPANDED
-                    )
-                }
-                IslandGestureAction.OPEN_APP -> openActiveActivityApp()
-                IslandGestureAction.QUICK_LAUNCHER -> {
-                    val cur = IslandStateBus.state.value
-                    IslandStateBus.setMode(
-                        if (cur.mode == IslandMode.QUICK_LAUNCHER) IslandMode.COMPACT else IslandMode.QUICK_LAUNCHER
-                    )
-                }
-                IslandGestureAction.TOGGLE_FLASHLIGHT -> toggleFlashlight()
-                IslandGestureAction.TAKE_SCREENSHOT -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
-                        }, 180L)
-                    }
-                }
-                IslandGestureAction.LOCK_SCREEN -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-                    }
-                }
-                IslandGestureAction.TOGGLE_PLAY_PAUSE -> IslandStateBus.onMediaPlayPause?.invoke()
-                IslandGestureAction.NONE -> Unit
-            }
-        }
-
-        IslandStateBus.onLaunchPackage = { pkg ->
-            runCatching {
-                val launch = packageManager.getLaunchIntentForPackage(pkg)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (launch != null) {
-                    startActivity(launch)
-                    IslandStateBus.setMode(IslandMode.COMPACT)
-                }
-            }
-        }
-    }
-
-    private fun openActiveActivityApp() {
-        val primary = IslandStateBus.state.value.primaryActivity
-        val pkg = when (primary) {
-            is LiveActivityItem.Media -> primary.packageName
-            is LiveActivityItem.NotificationBanner -> primary.packageName
-            is LiveActivityItem.ProgressTask -> primary.packageName
-            else -> null
-        }
-        if (pkg != null) {
-            IslandStateBus.onLaunchPackage?.invoke(pkg)
-        } else {
-            IslandStateBus.setMode(IslandMode.QUICK_LAUNCHER)
-        }
-    }
-
-    private fun toggleFlashlight() {
-        runCatching {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = cm.cameraIdList.firstOrNull() ?: return
-            torchEnabled = !torchEnabled
-            cm.setTorchMode(cameraId, torchEnabled)
-            IslandStateBus.setTorchState(torchEnabled)
-            IslandStateBus.upsertActivity(
-                LiveActivityItem.SystemAlert(
-                    id = "sys_torch",
-                    category = "flashlight",
-                    title = if (torchEnabled) "Flashlight On" else "Flashlight Off",
-                    detail = "Action Notch",
-                    accentHex = if (torchEnabled) 0xFFFBBF24 else 0xFF94A3B8,
-                    expiresAt = System.currentTimeMillis() + 2400L
-                )
-            )
-        }
-    }
-
-    private fun loadQuickLauncherApps() {
-        serviceScope.launch(Dispatchers.IO) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = packageManager.queryIntentActivities(intent, 0)
-                .filter { it.activityInfo.packageName != packageName }
-                .take(8)
-                .map { info ->
-                    val pkg = info.activityInfo.packageName
-                    val label = info.loadLabel(packageManager).toString()
-                    val drawable = info.loadIcon(packageManager)
-                    val bmp = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                        drawable.bitmap
-                    } else {
-                        Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).also { canvasBmp ->
-                            val c = Canvas(canvasBmp)
-                            drawable.setBounds(0, 0, 72, 72)
-                            drawable.draw(c)
-                        }
-                    }
-                    QuickAppShortcut(label = label, packageName = pkg, icon = bmp)
-                }
-            IslandStateBus.setQuickApps(resolved)
-        }
-    }
-
-    private fun registerSystemReceivers() {
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_BATTERY_CHANGED)
-            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
-            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemEventReceiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemEventReceiver, filter)
-        }
+    private fun applyOverlayVisibility(cfg: IslandConfig) {
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val state = IslandStateBus.state.value
+        val shouldShow = cfg.enabled && !state.smartHidden &&
+            (cfg.showIdlePill || state.mode != IslandMode.IDLE || state.quickLauncherOpen || state.persistentActivities.isNotEmpty() || state.transientAlerts.isNotEmpty())
+        view.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        overlayLifecycleOwner?.setVisible(shouldShow)
+        params.flags = if (shouldShow) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { windowManager.updateViewLayout(view, params) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString().orEmpty()
-            val cfg = IslandConfigStore.config.value
-            val isBanking = cfg.autoHideOnBankingApps && bankingPackages.contains(pkg)
-            val isLandscape = cfg.autoHideInLandscape &&
-                resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            IslandStateBus.setSmartHidden(isBanking || isLandscape)
-        }
+        event ?: return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString()?.takeIf(String::isNotBlank) ?: return
+        if (pkg == packageName || pkg == lastForegroundPackage) return
+        lastForegroundPackage = pkg
+        val home = resolveHomePackage()
+        val isHome = pkg == home
+        val appInfo = if (IslandConfigStore.config.value.enableForegroundAppIndicator) createForegroundInfo(pkg, isHome) else null
+        IslandStateBus.updateForegroundApp(appInfo)
+        updateSmartVisibility(IslandConfigStore.config.value, pkg)
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        val cfg = IslandConfigStore.config.value
-        val isLandscape = cfg.autoHideInLandscape &&
-            newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        IslandStateBus.setSmartHidden(isLandscape)
+    private fun resolveHomePackage(): String? {
+        if (lastHomePackage != null) return lastHomePackage
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        lastHomePackage = runCatching { packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName }.getOrNull()
+        return lastHomePackage
+    }
+
+    private fun createForegroundInfo(pkg: String, isHome: Boolean): ForegroundAppInfo {
+        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
+            .getOrDefault(pkg.substringAfterLast('.'))
+        val icon = runCatching {
+            val drawable = packageManager.getApplicationIcon(pkg)
+            if (drawable is BitmapDrawable) drawable.bitmap else {
+                val w = drawable.intrinsicWidth.coerceAtLeast(1).coerceAtMost(256)
+                val h = drawable.intrinsicHeight.coerceAtLeast(1).coerceAtMost(256)
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    Canvas(bitmap).apply { drawable.setBounds(0, 0, w, h); drawable.draw(this) }
+                }
+            }
+        }.getOrNull()
+        return ForegroundAppInfo(pkg, label, icon, isHome)
+    }
+
+    private fun updateSmartVisibility(cfg: IslandConfig, foregroundPackage: String? = lastForegroundPackage) {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val banking = cfg.autoHideOnBankingApps && foregroundPackage?.lowercase(Locale.ROOT)?.let { name ->
+            financeFragments.any(name::contains)
+        } == true
+        IslandStateBus.setSmartHidden((cfg.autoHideInLandscape && landscape) || banking)
+        overlayView?.let { applyOverlayVisibility(cfg) }
     }
 
     override fun onInterrupt() = Unit
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateSmartVisibility(IslandConfigStore.config.value)
+    }
+
     override fun onDestroy() {
-        runCatching { unregisterReceiver(systemEventReceiver) }
-        overlayView?.let { runCatching { windowManager.removeView(it) } }
-        lifecycleOwner.onDestroy()
+        configJob?.cancel()
+        stateJob?.cancel()
+        timerJob?.cancel()
         serviceScope.cancel()
+        if (receiversRegistered) runCatching { unregisterReceiver(systemReceiver) }
+        receiversRegistered = false
+        runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
+        overlayView?.let { view ->
+            runCatching { if (view.isAttachedToWindow) windowManager.removeView(view) }
+            runCatching { view.disposeComposition() }
+        }
+        overlayView = null
+        overlayLifecycleOwner?.destroy()
+        overlayLifecycleOwner = null
+        IslandStateBus.onToggleFlashlight = null
+        IslandStateBus.onExecuteGesture = null
+        IslandStateBus.onLaunchPackage = null
+        IslandStateBus.onOpenLauncher = null
+        IslandStateBus.onModeChanged = null
         super.onDestroy()
     }
 }
 
 private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val store = ViewModelStore()
+    private val registry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
+    private val viewModels = ViewModelStore()
+    private var visible = true
+    private var destroyed = false
 
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val viewModelStore: ViewModelStore get() = store
+    override val lifecycle: Lifecycle get() = registry
+    override val viewModelStore: ViewModelStore get() = viewModels
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
-    fun onCreate() {
+    init {
         savedStateController.performAttach()
         savedStateController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
 
-    fun onResume() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    fun setVisible(isVisible: Boolean) {
+        if (destroyed || visible == isVisible) return
+        visible = isVisible
+        if (isVisible) registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        else registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
     }
 
-    fun onDestroy() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        store.clear()
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        if (visible) registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        viewModels.clear()
     }
 }

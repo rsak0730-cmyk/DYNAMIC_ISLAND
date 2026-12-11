@@ -9,7 +9,7 @@ object AtomicIntentParser {
 
     private val pnrPattern = Regex("\\b(?:PNR\\s*[:#-]?\\s*)?([A-Z0-9]{10})\\b", RegexOption.IGNORE_CASE)
     private val coachPattern = Regex("\\b(?:coach|car|coach no\\.?)[ :#-]*([A-Z]?[0-9]{1,2})\\b", RegexOption.IGNORE_CASE)
-    private val seatPattern = Regex("\\b(?:seat|berth)\\s*(?:no\\.?\s*)?[:#-]?\\s*([A-Z]?[0-9]{1,3})\\b", RegexOption.IGNORE_CASE)
+    private val seatPattern = Regex("\\b(?:seat|berth)\\s*(?:no\\.?\\s*)?[:#-]?\\s*([A-Z]?[0-9]{1,3})\\b", RegexOption.IGNORE_CASE)
     private val timePattern = Regex("\\b([0-2]?[0-9]:[0-5][0-9])\\b")
     private val pinPattern = Regex("\\b(?:otp|pin|code|delivery code|ride pin)\\D{0,20}(\\d{4})\\b", RegexOption.IGNORE_CASE)
     private val etaPattern = Regex("\\b(\\d{1,2})\\s*(?:mins?|minutes?)\\b", RegexOption.IGNORE_CASE)

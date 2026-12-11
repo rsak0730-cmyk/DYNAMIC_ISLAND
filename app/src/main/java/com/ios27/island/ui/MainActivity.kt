@@ -636,15 +636,15 @@ private fun RuleEditor(config: IslandConfig) {
                     FlowChips(listOf("Normal", "Silent Pill Only", "Immediate Expand", "Block"), existing.notificationPolicy.name) { value ->
                         save(existing.copy(notificationPolicy = when(value) { "Silent Pill Only" -> AppNotifPolicy.SILENT_PILL_ONLY; "Immediate Expand" -> AppNotifPolicy.IMMEDIATE_EXPAND; "Block" -> AppNotifPolicy.BLOCK_FROM_ISLAND; else -> AppNotifPolicy.NORMAL }))
                     }
-                    Text("Priority ${existing.priorityWeight}", color = MutedText); Slider(existing.priorityWeight.toFloat(), { save(existing.copy(priorityWeight = it.toInt())) }, 10f..100f)
+                    Text("Priority ${existing.priorityWeight}", color = MutedText); Slider(value = existing.priorityWeight.toFloat(), onValueChange = { save(existing.copy(priorityWeight = it.toInt())) }, valueRange = 10f..100f)
                     Text("Collapse: ${if (existing.customCollapseSeconds < 0f) "Global" else "${existing.customCollapseSeconds.toInt()}s"}", color = MutedText)
-                    Slider(existing.customCollapseSeconds.coerceAtLeast(0f), { save(existing.copy(customCollapseSeconds = it)) }, 0f..30f)
+                    Slider(value = existing.customCollapseSeconds.coerceAtLeast(0f), onValueChange = { save(existing.copy(customCollapseSeconds = it)) }, valueRange = 0f..30f)
                     TextButton(onClick = { save(existing.copy(customCollapseSeconds = -1f)) }) { Text("Use Global Default") }
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { listOf(0xFF70DCC7L, 0xFF6AA8FFL, 0xFFFFB86BL, 0xFFE77D9CL).forEach { color -> OutlinedButton(onClick = { save(existing.copy(customAccentHex = color)) }) { Text("●", color = Color(color)) } } }
                     TextButton(onClick = { save(existing.copy(customAccentHex = null)) }) { Text("Clear accent override") }
                     FlowChips(listOf("Global", "Classic Smooth", "Dot-Matrix LED"), existing.rendererOverride?.name ?: "Global") { v -> save(existing.copy(rendererOverride = when(v) { "Classic Smooth" -> RendererMode.SMOOTH; "Dot-Matrix LED" -> RendererMode.DOT_MATRIX; else -> null })) }
                     Text("Daily app limit: ${if (existing.dailyLimitMinutes == 0) "Unlimited" else "${existing.dailyLimitMinutes} min"}", color = MutedText)
-                    Slider(existing.dailyLimitMinutes.coerceAtLeast(15).toFloat(), { save(existing.copy(dailyLimitMinutes = it.toInt())) }, 15f..180f)
+                    Slider(value = existing.dailyLimitMinutes.coerceAtLeast(15).toFloat(), onValueChange = { save(existing.copy(dailyLimitMinutes = it.toInt().let { minutes -> if (existing.dailyLimitMinutes == 0 && minutes == 15) 0 else minutes.coerceIn(15, 180) })) }, valueRange = 15f..180f)
                     TextButton(onClick = { save(existing.copy(dailyLimitMinutes = 0)) }) { Text("Unlimited daily use") }
                     SettingSwitch("Mute Island sounds in this app", existing.suppressSoundEffects) { save(existing.copy(suppressSoundEffects = it)) }
                     TextButton(onClick = { save(null); selectedApp = null }) { Text("Reset app rule", color = Color(0xFFFF9999)) }

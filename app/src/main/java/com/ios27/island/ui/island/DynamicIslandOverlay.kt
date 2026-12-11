@@ -125,6 +125,10 @@ fun DynamicIslandOverlay() {
     val state by IslandStateBus.state.collectAsState()
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp.dp
+    val primary = selectPrimaryActivity(state)
+    val foregroundRule = config.appPillRules.firstOrNull { it.packageName == state.foregroundApp?.packageName || it.packageName == primary?.packageName }
+    val microDot = foregroundRule?.behavior == com.ios27.island.data.AppPillBehavior.AUTO_HIDE_MICRO_DOT
+    val forceEqualizer = foregroundRule?.behavior == com.ios27.island.data.AppPillBehavior.FORCE_AUDIO_EQUALIZER
     val maxPillWidth = (screenWidth - 24.dp).coerceAtLeast(120.dp)
     val idleWidth = if (microDot && state.mode == IslandMode.IDLE) 4.dp else config.idleWidth.dp.coerceAtMost(maxPillWidth)
     val compactWidth = config.compactWidth.dp.coerceAtMost(maxPillWidth)
@@ -151,10 +155,6 @@ fun DynamicIslandOverlay() {
         animSpec,
         label = "pillCorner"
     )
-    val primary = selectPrimaryActivity(state)
-    val foregroundRule = config.appPillRules.firstOrNull { it.packageName == state.foregroundApp?.packageName || it.packageName == primary?.packageName }
-    val microDot = foregroundRule?.behavior == com.ios27.island.data.AppPillBehavior.AUTO_HIDE_MICRO_DOT
-    val forceEqualizer = foregroundRule?.behavior == com.ios27.island.data.AppPillBehavior.FORCE_AUDIO_EQUALIZER
     val transient = state.transientAlerts.lastOrNull().takeIf { SystemClock.elapsedRealtime() < state.alertOverrideUntilElapsedMillis }
     val secondaryMedia = if (transient != null) state.activeMedia else {
         state.persistentActivities.filterNot { it.id == primary?.id }.firstOrNull()
@@ -680,7 +680,7 @@ private fun QrMatrix(value: String, modifier: Modifier = Modifier) {
         QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 37, 37, mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 1))
     }.getOrNull() }
     ComposeCanvas(modifier.background(Color.White).padding(6.dp)) {
-        val bits = matrix ?: return@Canvas
+        val bits = matrix ?: return@ComposeCanvas
         val cell = size.minDimension / bits.width
         for (x in 0 until bits.width) for (y in 0 until bits.height) {
             if (bits[x, y]) drawRect(Color.Black, topLeft = Offset(x * cell, y * cell), size = androidx.compose.ui.geometry.Size(cell, cell))

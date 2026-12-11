@@ -271,7 +271,8 @@ fun DynamicIslandOverlay() {
                         config = config,
                         activity = if (transient != null) null else primary,
                         alert = transient,
-                        state = state
+                        state = state,
+                        accent = foregroundRule?.accentColor?.let { Color(it) } ?: Color(0xFF6DE8C3)
                     )
                     else -> IdlePillContent(config, state)
                 }
@@ -406,13 +407,14 @@ private fun CompactActivityContent(
     config: IslandConfig,
     activity: LiveActivityItem?,
     alert: TransientIslandAlert?,
-    state: IslandUiState
+    state: IslandUiState,
+    accent: Color
 ) {
     when {
         alert != null -> NotificationPreview(alert)
         activity == null -> IdlePillContent(config, state)
         activity is LiveActivityItem.Media -> MediaCompactContent(activity, config.compactWidth, config.visualStyle)
-        activity is LiveActivityItem.AudioFallback -> AudioFallbackCompactContent(activity, config.visualStyle, foregroundRule?.accentColor?.let { Color(it) } ?: Color(0xFF6DE8C3))
+        activity is LiveActivityItem.AudioFallback -> AudioFallbackCompactContent(activity, config.visualStyle, accent)
         activity is LiveActivityItem.Call -> CallCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)
         activity is LiveActivityItem.Progress -> ProgressCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)
         activity is LiveActivityItem.Countdown -> CountdownCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)

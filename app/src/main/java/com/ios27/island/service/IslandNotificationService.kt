@@ -261,8 +261,12 @@ class IslandNotificationService : NotificationListenerService() {
             val item = toMediaItem(controller)
             if (item != null && item.isPlaying) item.packageName else null
         }.toSet()
-        val activeUids = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { audioManager?.activePlaybackConfigurations.orEmpty().mapNotNull { it.clientUid }.toSet() }.getOrDefault(emptySet())
+        val activeUids: Set<Int> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioManager?.activePlaybackConfigurations.orEmpty().mapNotNull { configuration ->
+                runCatching {
+                    configuration.javaClass.getMethod("getClientUid").invoke(configuration) as? Int
+                }.getOrNull()
+            }.toSet()
         } else emptySet()
         val activeFallbacks = if (!cfg.enableMediaModule) emptyMap() else activeUids.asSequence()
             .mapNotNull { uid -> packageManager.getPackagesForUid(uid)?.firstOrNull() }

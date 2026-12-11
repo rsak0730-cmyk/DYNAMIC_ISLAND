@@ -17,6 +17,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -263,7 +264,7 @@ class IslandNotificationService : NotificationListenerService() {
         val activeFallbacks = if (!cfg.enableMediaModule) emptyMap() else configurations.asSequence()
             .filter { it.isActive && it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }
             .mapNotNull { configuration ->
-                val pkg = runCatching { packageManager.getPackagesForUid(configuration.clientUid)?.firstOrNull() }.getOrNull()
+                val pkg = runCatching { packageManager.getPackagesForUid(Process.getUidForPid(configuration.clientPid))?.firstOrNull() }.getOrNull()
                     ?: return@mapNotNull null
                 if (pkg == packageName || pkg in sessionsByPackage) return@mapNotNull null
                 pkg to LiveActivityItem.AudioFallback(

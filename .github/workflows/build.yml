@@ -30,7 +30,19 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug --stacktrace
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon :app:assembleDebug --stacktrace > gradle-output.log 2>&1
+          result=$?
+          if [ "$result" -ne 0 ]; then
+            grep -E '(^e: |error:|FAILURE:|What went wrong:|Caused by:|Unresolved reference|Overload resolution ambiguity)' gradle-output.log | tail -n 60 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            tail -n 50 gradle-output.log
+            exit "$result"
+          fi
+          cat gradle-output.log
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

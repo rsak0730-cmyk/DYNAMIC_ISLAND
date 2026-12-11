@@ -41,6 +41,8 @@ class IslandNotificationService : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val controllers = ConcurrentHashMap<String, MediaController>()
     private val controllerCallbacks = ConcurrentHashMap<String, MediaController.Callback>()
+    private val fallbackStopDebounces = ConcurrentHashMap<String, Runnable>()
+    @Volatile private var activeFallbackPackages: Set<String> = emptySet()
     private var mediaSessionManager: MediaSessionManager? = null
     private var audioManager: AudioManager? = null
     private var sessionListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
@@ -288,6 +290,8 @@ class IslandNotificationService : NotificationListenerService() {
             albumArt = art,
             durationMillis = duration,
             positionMillis = position,
+            lastUpdateTimeMs = playback?.lastPositionUpdateTime?.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime(),
+            playbackSpeed = playback?.playbackSpeed?.takeIf { it > 0f } ?: 1.0f,
             isPlaying = playback?.state == PlaybackState.STATE_PLAYING,
             canSeek = ((playback?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L,
             appLabel = app
@@ -300,27 +304,52 @@ class IslandNotificationService : NotificationListenerService() {
             val item = toMediaItem(controller)
             if (item != null && item.isPlaying) item.packageName else null
         }.toSet()
+        val eligibleConfigurations = configurations.filter { configuration ->
+            val attributes = configuration.audioAttributes
+            attributes.usage == AudioAttributes.USAGE_MEDIA ||
+                attributes.usage == AudioAttributes.USAGE_UNKNOWN ||
+                attributes.contentType == AudioAttributes.CONTENT_TYPE_MUSIC ||
+                attributes.contentType == AudioAttributes.CONTENT_TYPE_MOVIE
+        }
         val activeUids: Set<Int> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioManager?.activePlaybackConfigurations.orEmpty().mapNotNull { configuration ->
-                runCatching {
-                    configuration.javaClass.getMethod("getClientUid").invoke(configuration) as? Int
-                }.getOrNull()
+            eligibleConfigurations.mapNotNull { configuration ->
+                runCatching { configuration.javaClass.getMethod("getClientUid").invoke(configuration) as? Int }.getOrNull()
             }.toSet()
         } else emptySet()
-        val activeFallbacks = if (!cfg.enableMediaModule) emptyMap() else activeUids.asSequence()
-            .mapNotNull { uid -> packageManager.getPackagesForUid(uid)?.firstOrNull() }
+        val packagesFromUids = activeUids.flatMap { uid -> packageManager.getPackagesForUid(uid)?.toList().orEmpty() }
             .filterNot { it == packageName || it in sessionsByPackage }
-            .associateWith { pkg ->
-                LiveActivityItem.AudioFallback(
-                    id = "audio:$pkg",
-                    packageName = pkg,
-                    appLabel = appLabel(pkg),
-                    appIcon = appIcon(pkg)
-                )
-            }
+        val audioActiveWithoutSession = sessionsByPackage.isEmpty() && (
+            eligibleConfigurations.isNotEmpty() || runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+        )
+        val foreground = IslandStateBus.state.value.foregroundApp
+        val foregroundPackage = foreground?.packageName?.takeIf { pkg ->
+            audioActiveWithoutSession && pkg != packageName && pkg !in sessionsByPackage
+        }
+        val activePackageNames = if (!cfg.enableMediaModule) emptySet() else (packagesFromUids + listOfNotNull(foregroundPackage)).toSet()
+        activeFallbackPackages = activePackageNames
+        val activeFallbacks = activePackageNames.associateWith { pkg ->
+            val foregroundInfo = foreground?.takeIf { it.packageName == pkg }
+            LiveActivityItem.AudioFallback(
+                id = "audio:$pkg",
+                packageName = pkg,
+                appLabel = foregroundInfo?.label?.takeIf(String::isNotBlank) ?: appLabel(pkg),
+                appIcon = foregroundInfo?.icon ?: appIcon(pkg)
+            )
+        }
         val currentFallbacks = IslandStateBus.state.value.persistentActivities.filterIsInstance<LiveActivityItem.AudioFallback>()
-        currentFallbacks.filterNot { it.packageName in activeFallbacks }.forEach { IslandStateBus.removePersistentActivity(it.id) }
-        activeFallbacks.values.forEach(IslandStateBus::putPersistentActivity)
+        activeFallbacks.forEach { (pkg, item) ->
+            fallbackStopDebounces.remove(pkg)?.let(mainHandler::removeCallbacks)
+            IslandStateBus.putPersistentActivity(item)
+        }
+        currentFallbacks.filterNot { it.packageName in activePackageNames }.forEach { item ->
+            if (!fallbackStopDebounces.containsKey(item.packageName)) {
+                val stop = Runnable {
+                    fallbackStopDebounces.remove(item.packageName)
+                    if (item.packageName !in activeFallbackPackages) IslandStateBus.removePersistentActivity(item.id)
+                }
+                if (fallbackStopDebounces.putIfAbsent(item.packageName, stop) == null) mainHandler.postDelayed(stop, 650L)
+            }
+        }
         if (activeFallbacks.isNotEmpty() && IslandStateBus.state.value.mode == IslandMode.IDLE) {
             IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
         }
@@ -364,6 +393,9 @@ class IslandNotificationService : NotificationListenerService() {
         }
         controllers.clear()
         controllerCallbacks.clear()
+        fallbackStopDebounces.values.forEach(mainHandler::removeCallbacks)
+        fallbackStopDebounces.clear()
+        activeFallbackPackages = emptySet()
     }
 
     override fun onDestroy() {

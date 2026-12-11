@@ -33,11 +33,19 @@ sealed interface LiveActivityItem {
         val albumArt: Bitmap? = null,
         val durationMillis: Long = 0L,
         val positionMillis: Long = 0L,
+        val lastUpdateTimeMs: Long = SystemClock.elapsedRealtime(),
+        val playbackSpeed: Float = 1.0f,
         val isPlaying: Boolean = false,
         val canSeek: Boolean = false,
         val appLabel: String = "",
         val updatedAtMillis: Long = SystemClock.elapsedRealtime()
-    ) : LiveActivityItem
+    ) : LiveActivityItem {
+        fun currentPositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
+            if (!isPlaying) return positionMillis.coerceAtLeast(0L)
+            val projected = positionMillis + ((nowElapsedMs - lastUpdateTimeMs).coerceAtLeast(0L) * playbackSpeed).toLong()
+            return projected.coerceIn(0L, durationMillis.coerceAtLeast(0L))
+        }
+    }
 
     data class AudioFallback(
         override val id: String,

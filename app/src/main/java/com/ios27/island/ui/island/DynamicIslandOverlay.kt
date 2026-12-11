@@ -412,7 +412,7 @@ private fun CompactActivityContent(
         alert != null -> NotificationPreview(alert)
         activity == null -> IdlePillContent(config, state)
         activity is LiveActivityItem.Media -> MediaCompactContent(activity, config.compactWidth, config.visualStyle)
-        activity is LiveActivityItem.AudioFallback -> AudioFallbackCompactContent(activity, config.visualStyle)
+        activity is LiveActivityItem.AudioFallback -> AudioFallbackCompactContent(activity, config.visualStyle, foregroundRule?.accentColor?.let { Color(it) } ?: Color(0xFF6DE8C3))
         activity is LiveActivityItem.Call -> CallCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)
         activity is LiveActivityItem.Progress -> ProgressCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)
         activity is LiveActivityItem.Countdown -> CountdownCompactContent(activity, config.visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX)
@@ -467,14 +467,14 @@ private fun MediaCompactContent(item: LiveActivityItem.Media, compactWidth: Floa
 }
 
 @Composable
-private fun AudioFallbackCompactContent(item: LiveActivityItem.AudioFallback, visualStyle: com.ios27.island.data.IslandVisualStyle) {
+private fun AudioFallbackCompactContent(item: LiveActivityItem.AudioFallback, visualStyle: com.ios27.island.data.IslandVisualStyle, accent: Color) {
     Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         AppIcon(item.appIcon, item.appLabel, Modifier.size(23.dp))
         Column(Modifier.weight(1f)) {
             Text(item.appLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("Audio Playing", color = Color(0xFFAFBAC5), fontSize = 10.sp)
         }
-        if (visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX) DotMatrixAnimations(Modifier.width(40.dp).height(24.dp), kind = "equalizer") else AudioBars()
+        if (visualStyle == com.ios27.island.data.IslandVisualStyle.DOT_MATRIX) DotMatrixAnimations(Modifier.width(40.dp).height(24.dp), kind = "equalizer", tint = accent) else AudioBars(accent)
     }
 }
 
@@ -709,6 +709,15 @@ private fun NotificationBanner(alert: TransientIslandAlert, compact: Boolean) {
 
 @Composable
 private fun MediaExpandedContent(item: LiveActivityItem.Media, config: IslandConfig, state: IslandUiState) {
+    var livePositionMs by remember(item.id, item.positionMillis, item.lastUpdateTimeMs) { mutableLongStateOf(item.currentPositionMs()) }
+    var isScrubbing by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id, item.isPlaying, item.positionMillis, item.lastUpdateTimeMs, item.playbackSpeed) {
+        livePositionMs = item.currentPositionMs()
+        while (item.isPlaying) {
+            kotlinx.coroutines.delay(500L)
+            if (!isScrubbing) livePositionMs = item.currentPositionMs()
+        }
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
@@ -725,16 +734,15 @@ private fun MediaExpandedContent(item: LiveActivityItem.Media, config: IslandCon
             }
         }
         if (item.canSeek && item.durationMillis > 0L) {
-            var sliderValue by remember(item.id, item.positionMillis) { mutableStateOf(item.positionMillis.toFloat().coerceIn(0f, item.durationMillis.toFloat())) }
             Slider(
-                value = sliderValue,
-                onValueChange = { sliderValue = it },
-                onValueChangeFinished = { dispatchMediaCommand(item, "seek", sliderValue.toLong()) },
+                value = livePositionMs.toFloat().coerceIn(0f, item.durationMillis.toFloat()),
+                onValueChange = { isScrubbing = true; livePositionMs = it.toLong() },
+                onValueChangeFinished = { dispatchMediaCommand(item, "seek", livePositionMs); isScrubbing = false },
                 valueRange = 0f..item.durationMillis.toFloat(),
                 modifier = Modifier.fillMaxWidth().height(28.dp)
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(sliderValue.toLong()), color = Color(0xFF9CA6B0), fontSize = 9.sp)
+                Text(formatDuration(livePositionMs), color = Color(0xFF9CA6B0), fontSize = 9.sp)
                 Text(formatDuration(item.durationMillis), color = Color(0xFF9CA6B0), fontSize = 9.sp)
             }
         }
@@ -966,10 +974,10 @@ private fun AppIcon(bitmap: Bitmap?, label: String, modifier: Modifier = Modifie
 }
 
 @Composable
-private fun AudioBars() {
+private fun AudioBars(accent: Color = Color(0xFF79DCC8)) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(18.dp)) {
         listOf(7, 13, 9, 16, 6).forEachIndexed { index, height ->
-            Box(Modifier.width(2.dp).height(height.dp).clip(CircleShape).background(if (index == 1 || index == 3) Color(0xFF79DCC8) else Color(0xFFADB8C2)))
+            Box(Modifier.width(2.dp).height(height.dp).clip(CircleShape).background(if (index == 1 || index == 3) accent else accent.copy(alpha = 0.62f)))
         }
     }
 }

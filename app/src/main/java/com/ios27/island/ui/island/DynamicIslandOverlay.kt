@@ -16,6 +16,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -442,7 +444,7 @@ private fun IdlePillContent(config: IslandConfig, state: IslandUiState, profile:
             kotlinx.coroutines.delay(1_000L - (System.currentTimeMillis() % 1_000L))
         }
     }
-    val foreground = state.foregroundApp.takeIf { config.enableForegroundAppIndicator && (!it.isHome || config.showHomeScreenIndicator) }
+    val foreground = state.foregroundApp?.takeIf { config.enableForegroundAppIndicator && (!it.isHome || config.showHomeScreenIndicator) }
     var sessionNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(foreground?.appEnteredTimestampMs) {
         while (true) { sessionNow = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000L) }
@@ -556,7 +558,7 @@ private fun CompactActivityContent(
 ) {
     when {
         alert != null -> NotificationPreview(alert)
-        activity == null -> IdlePillContent(config, state)
+        activity == null -> IdlePillContent(config, state, null)
         activity is LiveActivityItem.Media -> MediaCompactContent(activity, config.compactWidth, config.visualStyle, config.showMediaArtworkInCompact, config.showMediaTimestamp)
         activity is LiveActivityItem.AudioFallback -> AudioFallbackCompactContent(activity, config.visualStyle, accent)
         activity is LiveActivityItem.AtomicIntent -> AtomicIntentCompactContent(activity)

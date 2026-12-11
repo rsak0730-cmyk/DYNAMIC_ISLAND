@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.drawscope.StrokeCap
 import androidx.compose.ui.unit.dp
 
 /** Thin progress trace following the complete rounded stadium perimeter. */
@@ -30,7 +29,7 @@ fun PerimeterProgressStroke(progress: Float, color: Color, modifier: Modifier = 
             style = NativePaint.Style.STROKE
             strokeWidth = 2.4.dp.toPx()
             strokeCap = NativePaint.Cap.ROUND
-            color = color.copy(alpha = 0.15f).toArgb()
+            this.color = color.copy(alpha = 0.15f).toArgb()
         }
         canvas.drawPath(outline, track)
         track.color = color.copy(alpha = 0.95f).toArgb()

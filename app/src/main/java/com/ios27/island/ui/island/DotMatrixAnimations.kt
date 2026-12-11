@@ -79,16 +79,52 @@ fun DotMatrixAnimations(
                         drawCircle(tint, radius, Offset(cx, cy + i * (cell + gap)))
                     }
                 }
+                "walk" -> {
+                    val stride = (phase * 0.16f) % 1f
+                    for (i in 0..2) drawCircle(tint.copy(alpha = if (i == stride.toInt()) 1f else 0.5f), radius, Offset(size.width * (0.25f + i * 0.25f), size.height * (0.45f + 0.12f * sin(phase + i))))
+                }
+                "sonar" -> {
+                    val cx = size.width / 2f; val cy = size.height / 2f
+                    repeat(3) { ring ->
+                        val r = size.minDimension * (((phase * 0.06f + ring / 3f) % 1f) * 0.48f)
+                        drawCircle(tint.copy(alpha = (1f - r / (size.minDimension * 0.5f)).coerceIn(0f, 1f)), r, Offset(cx, cy), style = Stroke(width = cell * 0.8f))
+                    }
+                    drawCircle(tint, radius, Offset(cx, cy))
+                }
+                "earbuds" -> {
+                    val dock = (0.5f + 0.5f * sin(phase * 0.6f)).coerceIn(0f, 1f)
+                    val leftX = size.width * (0.18f + 0.27f * dock)
+                    val rightX = size.width * (0.82f - 0.27f * dock)
+                    drawCircle(tint, radius * 1.4f, Offset(leftX, size.height * 0.42f))
+                    drawCircle(tint, radius * 1.4f, Offset(rightX, size.height * 0.42f))
+                    drawLine(tint.copy(alpha = 0.55f), Offset(leftX, size.height * 0.5f), Offset(rightX, size.height * 0.5f), cell, cap = StrokeCap.Round)
+                    drawCircle(tint, radius * 1.3f, Offset(size.width * 0.5f, size.height * 0.5f), style = Stroke(width = cell))
+                }
                 "call" -> {
                     val cx = size.width / 2f; val cy = size.height / 2f
-                    val radiusRing = size.minDimension * (0.23f + 0.04f * (0.5f + 0.5f * sin(phase)))
-                    drawCircle(tint, radiusRing, Offset(cx, cy), style = Stroke(width = cell * 1.3f, cap = StrokeCap.Round))
-                    drawCircle(tint, radius, Offset(cx, cy))
+                    for (ring in 0..2) {
+                        val wave = (phase * 0.12f + ring / 3f) % 1f
+                        val radiusRing = size.minDimension * (0.12f + 0.34f * wave)
+                        drawCircle(tint.copy(alpha = 0.78f * (1f - wave)), radiusRing, Offset(cx, cy), style = Stroke(width = cell * 1.15f, cap = StrokeCap.Round))
+                    }
+                    drawCircle(tint, radius * 1.2f, Offset(cx, cy))
                 }
                 "progress", "timer" -> {
                     val active = (cols * progress.coerceIn(0f, 1f)).toInt()
                     for (x in 0 until cols) for (y in 0 until rows.coerceAtMost(2)) {
                         drawCircle(if (x < active) tint else tint.copy(alpha = 0.16f), radius, Offset((x + 0.5f) * (cell + gap), size.height / 2f + (y - 0.5f) * (cell + gap)))
+                    }
+                }
+                "check" -> {
+                    val p = progress.coerceIn(0f, 1f)
+                    val start = Offset(size.width * 0.18f, size.height * 0.52f)
+                    val bend = Offset(size.width * 0.42f, size.height * 0.76f)
+                    val end = Offset(size.width * 0.84f, size.height * 0.22f)
+                    if (p <= 0.5f) drawLine(tint, start, Offset(start.x + (bend.x - start.x) * p * 2f, start.y + (bend.y - start.y) * p * 2f), strokeWidth = cell * 1.5f, cap = StrokeCap.Round)
+                    else {
+                        drawLine(tint, start, bend, strokeWidth = cell * 1.5f, cap = StrokeCap.Round)
+                        val q = (p - 0.5f) * 2f
+                        drawLine(tint, bend, Offset(bend.x + (end.x - bend.x) * q, bend.y + (end.y - bend.y) * q), strokeWidth = cell * 1.5f, cap = StrokeCap.Round)
                     }
                 }
                 "muted" -> {

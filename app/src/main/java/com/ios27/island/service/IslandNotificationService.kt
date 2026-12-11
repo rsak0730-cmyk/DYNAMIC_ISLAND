@@ -97,6 +97,14 @@ class IslandNotificationService : NotificationListenerService() {
         val cfg = IslandConfigStore.config.value
         if (sbn.packageName == packageName || sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val notification = sbn.notification ?: return
+        val profile = cfg.appDeepProfiles.firstOrNull { it.packageName == sbn.packageName }
+        val earlyTitle = textExtra(notification, Notification.EXTRA_TITLE).orEmpty()
+        val earlyBody = listOfNotNull(textExtra(notification, Notification.EXTRA_TEXT), textExtra(notification, Notification.EXTRA_BIG_TEXT), notification.tickerText?.toString()).joinToString(" ")
+        val searchable = "$earlyTitle $earlyBody"
+        val blocked = cfg.blockedKeywordsCsv.split(',').map(String::trim).filter(String::isNotEmpty)
+        if (blocked.any { searchable.contains(it, ignoreCase = true) }) return
+        if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.BLOCK_FROM_ISLAND) return
+        val priorityMatch = cfg.priorityKeywordsCsv.split(',').map(String::trim).filter(String::isNotEmpty).any { searchable.contains(it, ignoreCase = true) }
         val isCall = notification.category == Notification.CATEGORY_CALL
         if (isCall) {
             if (!cfg.enableCallModule) return
@@ -122,7 +130,8 @@ class IslandNotificationService : NotificationListenerService() {
                     contentIntent = notification.contentIntent
                 )
             )
-            if (IslandStateBus.state.value.mode != IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+            if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND) IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            else if (IslandStateBus.state.value.mode != IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
             return
         }
         val extras = notification.extras
@@ -130,6 +139,15 @@ class IslandNotificationService : NotificationListenerService() {
         val progressValue = extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0
         val rawTitle = textExtra(notification, Notification.EXTRA_TITLE).orEmpty()
         val rawText = listOfNotNull(textExtra(notification, Notification.EXTRA_TEXT), textExtra(notification, Notification.EXTRA_BIG_TEXT)).joinToString(" ")
+        val parsedIntent = if (cfg.atomicIntentPillsEnabled) AtomicIntentParser.parse(sbn.packageName, rawTitle, rawText) else null
+        if (parsedIntent != null) {
+            val scoreId = "sports:${sbn.packageName}"
+            val id = if (parsedIntent.kind == com.ios27.island.data.AtomicIntentKind.SPORTS) scoreId else "atomic:${sbn.key}"
+            IslandStateBus.putPersistentActivity(LiveActivityItem.AtomicIntent(id, sbn.packageName, parsedIntent.title, parsedIntent.detail, parsedIntent.sideText, parsedIntent.kind))
+            if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND) IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            else if (IslandStateBus.state.value.mode != IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+            return
+        }
         if (cfg.enableDownloadProgress && notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && progressMax > 0) {
             val percent = (progressValue * 100 / progressMax).coerceIn(0, 100)
             IslandStateBus.putPersistentActivity(LiveActivityItem.Transfer(
@@ -137,7 +155,8 @@ class IslandNotificationService : NotificationListenerService() {
                 title = rawTitle.ifBlank { appLabel(sbn.packageName) }, detail = rawText.ifBlank { "$percent%" },
                 progress = percent / 100f
             ))
-            if (IslandStateBus.state.value.mode == IslandMode.IDLE) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+            if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND) IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            else if (IslandStateBus.state.value.mode == IslandMode.IDLE) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
             return
         }
         if (cfg.enableProgressActivities && notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && progressMax > 0) {
@@ -151,7 +170,8 @@ class IslandNotificationService : NotificationListenerService() {
                     progress = (progressValue.toFloat() / progressMax).coerceIn(0f, 1f)
                 )
             )
-            if (IslandStateBus.state.value.mode == IslandMode.IDLE) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+            if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND) IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            else if (IslandStateBus.state.value.mode == IslandMode.IDLE) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
             return
         }
         val title = rawTitle.ifBlank { appLabel(sbn.packageName) }
@@ -159,7 +179,9 @@ class IslandNotificationService : NotificationListenerService() {
         if (cfg.enableOtpPill) extractVerificationCode("$title $message")?.let { code ->
             val expires = android.os.SystemClock.elapsedRealtime() + NOTIFICATION_LIFETIME_MS
             IslandStateBus.putPersistentActivity(LiveActivityItem.VerificationCode("otp:${sbn.key}", sbn.packageName, code = code, expiresAtMillis = expires))
-            if (IslandStateBus.state.value.mode != IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+            if (profile?.notificationPolicy != com.ios27.island.data.AppNotifPolicy.SILENT_PILL_ONLY) IslandSoundEngine.play(applicationContext, IslandSoundEngine.Effect.OTP_TELEGRAPH)
+            if (profile?.notificationPolicy == com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND) IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            else if (IslandStateBus.state.value.mode != IslandMode.EXPANDED) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
             return
         }
         if (!cfg.enableNotificationsModule || notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
@@ -177,6 +199,7 @@ class IslandNotificationService : NotificationListenerService() {
             icon = notificationIcon(notification),
             contentIntent = contentIntent,
             expiresAtMillis = android.os.SystemClock.elapsedRealtime() + NOTIFICATION_LIFETIME_MS,
+            priorityBoost = if (priorityMatch) 25 else 0,
             actions = notification.actions.orEmpty().mapNotNull { action ->
                 val actionTitle = action.title?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
                 val pendingIntent = action.actionIntent ?: return@mapNotNull null
@@ -184,18 +207,32 @@ class IslandNotificationService : NotificationListenerService() {
             }
         )
         IslandStateBus.addNotification(alert)
-        maybeBriefExpand(sbn.packageName)
-        IslandSoundEngine.play(applicationContext, IslandSoundEngine.Effect.NOTIFICATION)
+        when (profile?.notificationPolicy) {
+            com.ios27.island.data.AppNotifPolicy.IMMEDIATE_EXPAND -> IslandStateBus.setMode(IslandMode.EXPANDED, userInitiated = false)
+            com.ios27.island.data.AppNotifPolicy.SILENT_PILL_ONLY -> Unit
+            else -> {
+                if (priorityMatch) IslandStateBus.setMode(IslandMode.COMPACT, userInitiated = false)
+                maybeBriefExpand(sbn.packageName)
+            }
+        }
+        if (profile?.notificationPolicy != com.ios27.island.data.AppNotifPolicy.SILENT_PILL_ONLY && profile?.suppressSoundEffects != true) {
+            IslandSoundEngine.play(applicationContext, IslandSoundEngine.Effect.NOTIFICATION)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         when {
             sbn.notification.category == Notification.CATEGORY_CALL -> IslandStateBus.removePersistentActivity("call:${sbn.key}")
             sbn.notification.flags and Notification.FLAG_ONGOING_EVENT != 0 -> {
+                IslandStateBus.state.value.persistentActivities.filterIsInstance<LiveActivityItem.Transfer>().firstOrNull { it.id == "transfer:${sbn.key}" }?.takeIf { it.progress != null && it.progress >= 1f }?.let { IslandSoundEngine.play(applicationContext, IslandSoundEngine.Effect.DOWNLOAD_COMPLETE) }
                 IslandStateBus.removePersistentActivity("progress:${sbn.key}")
                 IslandStateBus.removePersistentActivity("transfer:${sbn.key}")
             }
-            else -> IslandStateBus.removeNotification("notification:${sbn.key}")
+            else -> {
+                IslandStateBus.removeNotification("notification:${sbn.key}")
+                IslandStateBus.removePersistentActivity("atomic:${sbn.key}")
+                IslandStateBus.removePersistentActivity("sports:${sbn.packageName}")
+            }
         }
     }
 
@@ -347,7 +384,7 @@ class IslandNotificationService : NotificationListenerService() {
                     fallbackStopDebounces.remove(item.packageName)
                     if (item.packageName !in activeFallbackPackages) IslandStateBus.removePersistentActivity(item.id)
                 }
-                if (fallbackStopDebounces.putIfAbsent(item.packageName, stop) == null) mainHandler.postDelayed(stop, 650L)
+                if (fallbackStopDebounces.putIfAbsent(item.packageName, stop) == null) mainHandler.postDelayed(stop, IslandConfigStore.config.value.reelsDebounceMs)
             }
         }
         if (activeFallbacks.isNotEmpty() && IslandStateBus.state.value.mode == IslandMode.IDLE) {

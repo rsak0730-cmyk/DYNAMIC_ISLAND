@@ -5,12 +5,11 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.app.NotificationManager
-import com.ios27.island.R
 import com.ios27.island.data.IslandConfigStore
 
 /** Short UI tones. SoundPool is used without requesting or changing audio focus. */
 object IslandSoundEngine {
-    enum class Effect { OPEN, CLOSE, NOTIFICATION, CHARGE_CONNECT, CHARGE_DISCONNECT, SYSTEM_EVENT, GESTURE }
+    enum class Effect { OPEN, CLOSE, NOTIFICATION, CHARGE_CONNECT, CHARGE_DISCONNECT, SYSTEM_EVENT, GESTURE, ISLAND_EXPAND, ISLAND_COLLAPSE, MULTIPLEX_SWIPE, NOTIFICATION_CHIME, OTP_TELEGRAPH, BLUETOOTH_DOCK, TIMER_COMPLETE, DOWNLOAD_COMPLETE, FOCUS_BELL, LOW_BATTERY_SONAR, RINGER_WOODBLOCK, STOPWATCH_LAP, SCREEN_TIME_NUDGE, VOICE_MEMO_START, VOICE_MEMO_STOP, ACTION_SHUTTER, ERROR_THUD }
 
     private var soundPool: SoundPool? = null
     private val soundIds = mutableMapOf<Effect, Int>()
@@ -39,26 +38,31 @@ object IslandSoundEngine {
                 }
             }
         }
-        soundIds[Effect.OPEN] = pool.load(appContext, R.raw.island_open, 1)
-        soundIds[Effect.CLOSE] = pool.load(appContext, R.raw.island_close, 1)
-        soundIds[Effect.NOTIFICATION] = pool.load(appContext, R.raw.island_notification, 1)
-        soundIds[Effect.CHARGE_CONNECT] = pool.load(appContext, R.raw.island_charge_connect, 1)
-        soundIds[Effect.CHARGE_DISCONNECT] = pool.load(appContext, R.raw.island_charge_disconnect, 1)
-        soundIds[Effect.SYSTEM_EVENT] = pool.load(appContext, R.raw.island_system_event, 1)
-        soundIds[Effect.GESTURE] = pool.load(appContext, R.raw.island_gesture, 1)
+        Effect.entries.forEach { effect ->
+            val path = IslandSoundSynth.writeWav(appContext.cacheDir, effect)
+            soundIds[effect] = pool.load(path, 1)
+        }
         initialized = true
     }
 
     @Synchronized
     fun play(context: Context, effect: Effect) {
         val cfg = IslandConfigStore.config.value
-        if (!cfg.soundEffectsEnabled || !isEffectEnabled(effect, cfg)) return
+        if (!cfg.soundEffectsEnabled || !isEffectEnabled(effect, cfg) || (cfg.quietHoursEnabled && isQuietHours(cfg))) return
+        val foregroundPackage = com.ios27.island.data.IslandStateBus.state.value.foregroundApp?.packageName
+        if (cfg.appDeepProfiles.any { it.packageName == foregroundPackage && it.suppressSoundEffects }) return
         playTone(context, effect)
     }
 
     @Synchronized
     fun playPreview(context: Context) {
         playTone(context, Effect.GESTURE)
+    }
+
+    @Synchronized
+    fun playPreviewEffect(context: Context, effect: Effect) {
+        if (isQuietHours(IslandConfigStore.config.value)) return
+        playTone(context, effect)
     }
 
     private fun playTone(context: Context, effect: Effect) {
@@ -80,11 +84,21 @@ object IslandSoundEngine {
     }
 
     private fun isEffectEnabled(effect: Effect, cfg: com.ios27.island.data.IslandConfig): Boolean = when (effect) {
-        Effect.OPEN, Effect.CLOSE -> cfg.soundOnOpenClose
-        Effect.NOTIFICATION -> cfg.soundOnNotifications
+        Effect.OPEN, Effect.CLOSE, Effect.ISLAND_EXPAND, Effect.ISLAND_COLLAPSE -> cfg.soundOnOpenClose
+        Effect.NOTIFICATION, Effect.NOTIFICATION_CHIME, Effect.OTP_TELEGRAPH -> cfg.soundOnNotifications
         Effect.CHARGE_CONNECT, Effect.CHARGE_DISCONNECT -> cfg.soundOnCharging
-        Effect.SYSTEM_EVENT, Effect.GESTURE -> cfg.soundOnSystemEvents
+        Effect.SYSTEM_EVENT, Effect.GESTURE, Effect.MULTIPLEX_SWIPE, Effect.BLUETOOTH_DOCK,
+        Effect.TIMER_COMPLETE, Effect.DOWNLOAD_COMPLETE, Effect.FOCUS_BELL, Effect.LOW_BATTERY_SONAR,
+        Effect.RINGER_WOODBLOCK, Effect.STOPWATCH_LAP, Effect.SCREEN_TIME_NUDGE,
+        Effect.VOICE_MEMO_START, Effect.VOICE_MEMO_STOP, Effect.ACTION_SHUTTER, Effect.ERROR_THUD -> cfg.soundOnSystemEvents
     }
+
+    private fun isQuietHours(cfg: com.ios27.island.data.IslandConfig): Boolean = runCatching {
+        val now = java.time.LocalTime.now()
+        val start = java.time.LocalTime.parse(cfg.quietHoursStart)
+        val end = java.time.LocalTime.parse(cfg.quietHoursEnd)
+        if (start <= end) now >= start && now < end else now >= start || now < end
+    }.getOrDefault(false)
 
     @Synchronized
     fun release() {

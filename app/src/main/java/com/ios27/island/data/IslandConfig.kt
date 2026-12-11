@@ -8,6 +8,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Saved user preferences for a manually positioned, classic floating pill. */
+enum class AppPresentationMode { NORMAL_ICON, ICON_WITH_NAME, ICON_WITH_SESSION_TIMER, MICRO_DOT_4DP, FORCE_EQUALIZER, COMPLETELY_HIDDEN }
+enum class AppNotifPolicy { NORMAL, SILENT_PILL_ONLY, IMMEDIATE_EXPAND, BLOCK_FROM_ISLAND }
+enum class RendererMode { SMOOTH, DOT_MATRIX }
+enum class IdleTransitionStyle { CROSSFADE, SCALE_POP, SLIDE_VERTICAL }
+enum class MultiplexCategory { CALLS, OTP, CHARGING, MEDIA, DOWNLOADS_TIMERS, NOTIFICATIONS, SHARE_GO }
+
+data class AppDeepProfile(
+    val packageName: String,
+    val presentationMode: AppPresentationMode = AppPresentationMode.NORMAL_ICON,
+    val notificationPolicy: AppNotifPolicy = AppNotifPolicy.NORMAL,
+    val priorityWeight: Int = 50,
+    val customCollapseSeconds: Float = -1f,
+    val customAccentHex: Long? = null,
+    val rendererOverride: RendererMode? = null,
+    val suppressSoundEffects: Boolean = false,
+    val dailyLimitMinutes: Int = 0
+) {
+    fun normalized() = copy(
+        priorityWeight = priorityWeight.coerceIn(10, 100),
+        customCollapseSeconds = if (customCollapseSeconds < 0f) -1f else customCollapseSeconds.coerceIn(0f, 30f),
+        dailyLimitMinutes = if (dailyLimitMinutes == 0) 0 else dailyLimitMinutes.coerceIn(15, 180)
+    )
+}
+
 data class IslandConfig(
     val enabled: Boolean = true,
     val offsetX: Float = 0f,
@@ -58,7 +82,40 @@ data class IslandConfig(
     val focusDurationMinutes: Int = 25,
     val enableLowPowerPill: Boolean = true,
     val enableGreetingPulse: Boolean = true,
-    val enableShareAndGo: Boolean = true
+    val enableShareAndGo: Boolean = true,
+    val appDeepProfiles: List<AppDeepProfile> = emptyList(),
+    val idleTransitionStyle: IdleTransitionStyle = IdleTransitionStyle.CROSSFADE,
+    val showHomeScreenIndicator: Boolean = true,
+    val ignoreTransientSystemOverlays: Boolean = true,
+    val reelsDebounceMs: Long = 650L,
+    val mediaCollapseAfterPauseSeconds: Float = 6f,
+    val showMediaArtworkInCompact: Boolean = true,
+    val showMediaTimestamp: Boolean = true,
+    val privacyHideMessageBody: Boolean = false,
+    val blockedKeywordsCsv: String = "",
+    val priorityKeywordsCsv: String = "",
+    val maxMultiplexQueueSize: Int = 6,
+    val categoryPriorityOrder: List<MultiplexCategory> = MultiplexCategory.entries,
+    val manualSwipeLockSeconds: Float = 15f,
+    val stealthMicroBarEnabled: Boolean = false,
+    val showNetworkSpeed: Boolean = false,
+    val screenTimeNudgeMinutes: Int = 25,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStart: String = "23:00",
+    val quietHoursEnd: String = "06:30",
+    val pocketTouchShieldEnabled: Boolean = false,
+    val chargingTargetPercent: Int = 0,
+    val voiceMemoEnabled: Boolean = true,
+    val qrGeneratorEnabled: Boolean = true,
+    val atomicIntentPillsEnabled: Boolean = true,
+    val hardwareTilesEnabled: Boolean = true,
+    val stepCounterEnabled: Boolean = false,
+    val dailyStepGoal: Int = 5_000,
+    val dockedStandbyClockEnabled: Boolean = false,
+    val quickNearbyShareEnabled: Boolean = true,
+    val torchStrengthEnabled: Boolean = true,
+    val temporaryDragToSideEnabled: Boolean = false,
+    val ambientAutoContrastEnabled: Boolean = true
 ) {
     fun normalized(): IslandConfig = copy(
         offsetX = offsetX.coerceIn(-500f, 500f),
@@ -76,7 +133,20 @@ data class IslandConfig(
         springStiffness = springStiffness.coerceIn(40f, 1200f),
         autoCollapseSeconds = autoCollapseSeconds.coerceIn(0f, 60f),
         focusDurationMinutes = focusDurationMinutes.coerceIn(1, 180),
-        appPillRules = appPillRules.distinctBy { it.packageName }.take(300)
+        appPillRules = appPillRules.distinctBy { it.packageName }.take(300),
+        appDeepProfiles = appDeepProfiles.map(AppDeepProfile::normalized).distinctBy { it.packageName }.take(500),
+        reelsDebounceMs = reelsDebounceMs.coerceIn(200L, 1_500L),
+        mediaCollapseAfterPauseSeconds = mediaCollapseAfterPauseSeconds.coerceIn(0f, 30f),
+        maxMultiplexQueueSize = maxMultiplexQueueSize.coerceIn(2, 10),
+        categoryPriorityOrder = (categoryPriorityOrder + MultiplexCategory.entries).distinct().take(MultiplexCategory.entries.size),
+        manualSwipeLockSeconds = manualSwipeLockSeconds.coerceIn(0f, 60f),
+        blockedKeywordsCsv = blockedKeywordsCsv.take(2_000),
+        priorityKeywordsCsv = priorityKeywordsCsv.take(2_000),
+        screenTimeNudgeMinutes = screenTimeNudgeMinutes.coerceIn(5, 240),
+        chargingTargetPercent = if (chargingTargetPercent in setOf(80, 85, 90)) chargingTargetPercent else 0,
+        quietHoursStart = quietHoursStart.take(5),
+        quietHoursEnd = quietHoursEnd.take(5),
+        dailyStepGoal = if (dailyStepGoal in setOf(2_500, 5_000, 10_000)) dailyStepGoal else 5_000
     )
 }
 
@@ -105,7 +175,9 @@ enum class IslandGestureAction {
     OPEN_LAUNCHER,
     TOGGLE_FLASHLIGHT,
     NEXT_ACTIVITY,
-    PREVIOUS_ACTIVITY
+    PREVIOUS_ACTIVITY,
+    TOGGLE_STOPWATCH,
+    INCREMENT_REP_COUNTER
 }
 
 /** Small persistence facade; updates are observable by the overlay and service immediately. */
@@ -169,7 +241,7 @@ object IslandConfigStore {
             enableLowPowerPill = p.getBoolean("enableLowPowerPill", defaults.enableLowPowerPill),
             enableGreetingPulse = p.getBoolean("enableGreetingPulse", defaults.enableGreetingPulse),
             enableShareAndGo = p.getBoolean("enableShareAndGo", defaults.enableShareAndGo)
-        ).normalized()
+        ).let { decodeDeepControls(it, p.getString("deepControls", null)) }.normalized()
     }
 
     @Synchronized
@@ -227,6 +299,7 @@ object IslandConfigStore {
             .putBoolean("enableLowPowerPill", updated.enableLowPowerPill)
             .putBoolean("enableGreetingPulse", updated.enableGreetingPulse)
             .putBoolean("enableShareAndGo", updated.enableShareAndGo)
+            .putString("deepControls", encodeDeepControls(updated))
             .apply()
     }
 
@@ -241,6 +314,7 @@ object IslandConfigStore {
             .put("expandedHeight", cfg.expandedHeight).put("cornerRadius", cfg.cornerRadius)
             .put("springPreset", cfg.springPreset.name).put("autoCollapseSeconds", cfg.autoCollapseSeconds)
             .put("rules", JSONArray(encodeRules(cfg.appPillRules)))
+            .put("deepProfiles", JSONArray(encodeDeepProfiles(cfg.appDeepProfiles)))
         return root.toString()
     }
 
@@ -248,6 +322,7 @@ object IslandConfigStore {
         val root = JSONObject(json)
         require(root.optInt("v", 1) == 1)
         val importedRules = decodeRules(root.optJSONArray("rules")?.toString())
+        val importedProfiles = decodeDeepProfiles(root.optJSONArray("deepProfiles")?.toString())
         update(context) { old -> old.copy(
             offsetX = root.optDouble("offsetX", old.offsetX.toDouble()).toFloat(),
             offsetY = root.optDouble("offsetY", old.offsetY.toDouble()).toFloat(),
@@ -259,7 +334,8 @@ object IslandConfigStore {
             cornerRadius = root.optDouble("cornerRadius", old.cornerRadius.toDouble()).toFloat(),
             springPreset = enumValue(root.optString("springPreset"), old.springPreset),
             autoCollapseSeconds = root.optDouble("autoCollapseSeconds", old.autoCollapseSeconds.toDouble()).toFloat(),
-            appPillRules = importedRules
+            appPillRules = importedRules,
+            appDeepProfiles = importedProfiles
         ) }
         true
     }.getOrDefault(false)
@@ -275,6 +351,100 @@ object IslandConfigStore {
             val pkg = item.optString("pkg").takeIf(String::isNotBlank) ?: return@mapNotNull null
             AppPillRule(pkg, enumValue(item.optString("behavior"), AppPillBehavior.DEFAULT), if (item.isNull("accent")) null else item.optLong("accent"))
         }
+    }.getOrDefault(emptyList())
+
+    private fun encodeDeepControls(cfg: IslandConfig): String = JSONObject()
+        .put("profiles", JSONArray(encodeDeepProfiles(cfg.appDeepProfiles)))
+        .put("idleTransitionStyle", cfg.idleTransitionStyle.name)
+        .put("showHomeScreenIndicator", cfg.showHomeScreenIndicator)
+        .put("ignoreTransientSystemOverlays", cfg.ignoreTransientSystemOverlays)
+        .put("reelsDebounceMs", cfg.reelsDebounceMs)
+        .put("mediaCollapseAfterPauseSeconds", cfg.mediaCollapseAfterPauseSeconds.toDouble())
+        .put("showMediaArtworkInCompact", cfg.showMediaArtworkInCompact)
+        .put("showMediaTimestamp", cfg.showMediaTimestamp)
+        .put("privacyHideMessageBody", cfg.privacyHideMessageBody)
+        .put("blockedKeywordsCsv", cfg.blockedKeywordsCsv)
+        .put("priorityKeywordsCsv", cfg.priorityKeywordsCsv)
+        .put("maxMultiplexQueueSize", cfg.maxMultiplexQueueSize)
+        .put("categoryPriorityOrder", JSONArray(cfg.categoryPriorityOrder.map { it.name }))
+        .put("manualSwipeLockSeconds", cfg.manualSwipeLockSeconds.toDouble())
+        .put("stealthMicroBarEnabled", cfg.stealthMicroBarEnabled)
+        .put("showNetworkSpeed", cfg.showNetworkSpeed)
+        .put("screenTimeNudgeMinutes", cfg.screenTimeNudgeMinutes)
+        .put("quietHoursEnabled", cfg.quietHoursEnabled)
+        .put("quietHoursStart", cfg.quietHoursStart)
+        .put("quietHoursEnd", cfg.quietHoursEnd)
+        .put("pocketTouchShieldEnabled", cfg.pocketTouchShieldEnabled)
+        .put("chargingTargetPercent", cfg.chargingTargetPercent)
+        .put("voiceMemoEnabled", cfg.voiceMemoEnabled)
+        .put("qrGeneratorEnabled", cfg.qrGeneratorEnabled)
+        .put("atomicIntentPillsEnabled", cfg.atomicIntentPillsEnabled)
+        .put("hardwareTilesEnabled", cfg.hardwareTilesEnabled)
+        .put("stepCounterEnabled", cfg.stepCounterEnabled)
+        .put("dailyStepGoal", cfg.dailyStepGoal)
+        .put("dockedStandbyClockEnabled", cfg.dockedStandbyClockEnabled)
+        .put("quickNearbyShareEnabled", cfg.quickNearbyShareEnabled)
+        .put("torchStrengthEnabled", cfg.torchStrengthEnabled)
+        .put("temporaryDragToSideEnabled", cfg.temporaryDragToSideEnabled)
+        .put("ambientAutoContrastEnabled", cfg.ambientAutoContrastEnabled).toString()
+
+    private fun decodeDeepControls(cfg: IslandConfig, raw: String?): IslandConfig {
+        val json = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+        val order = json.optJSONArray("categoryPriorityOrder")?.let { a -> (0 until a.length()).mapNotNull { runCatching { MultiplexCategory.valueOf(a.optString(it)) }.getOrNull() } }.orEmpty()
+        return cfg.copy(
+            appDeepProfiles = decodeDeepProfiles(json.optJSONArray("profiles")?.toString()),
+            idleTransitionStyle = enumValue(json.optString("idleTransitionStyle"), cfg.idleTransitionStyle),
+            showHomeScreenIndicator = json.optBoolean("showHomeScreenIndicator", cfg.showHomeScreenIndicator),
+            ignoreTransientSystemOverlays = json.optBoolean("ignoreTransientSystemOverlays", cfg.ignoreTransientSystemOverlays),
+            reelsDebounceMs = json.optLong("reelsDebounceMs", cfg.reelsDebounceMs),
+            mediaCollapseAfterPauseSeconds = json.optDouble("mediaCollapseAfterPauseSeconds", cfg.mediaCollapseAfterPauseSeconds.toDouble()).toFloat(),
+            showMediaArtworkInCompact = json.optBoolean("showMediaArtworkInCompact", cfg.showMediaArtworkInCompact),
+            showMediaTimestamp = json.optBoolean("showMediaTimestamp", cfg.showMediaTimestamp),
+            privacyHideMessageBody = json.optBoolean("privacyHideMessageBody", cfg.privacyHideMessageBody),
+            blockedKeywordsCsv = json.optString("blockedKeywordsCsv", cfg.blockedKeywordsCsv),
+            priorityKeywordsCsv = json.optString("priorityKeywordsCsv", cfg.priorityKeywordsCsv),
+            maxMultiplexQueueSize = json.optInt("maxMultiplexQueueSize", cfg.maxMultiplexQueueSize),
+            categoryPriorityOrder = if (order.isEmpty()) cfg.categoryPriorityOrder else order,
+            manualSwipeLockSeconds = json.optDouble("manualSwipeLockSeconds", cfg.manualSwipeLockSeconds.toDouble()).toFloat(),
+            stealthMicroBarEnabled = json.optBoolean("stealthMicroBarEnabled", cfg.stealthMicroBarEnabled),
+            showNetworkSpeed = json.optBoolean("showNetworkSpeed", cfg.showNetworkSpeed),
+            screenTimeNudgeMinutes = json.optInt("screenTimeNudgeMinutes", cfg.screenTimeNudgeMinutes),
+            quietHoursEnabled = json.optBoolean("quietHoursEnabled", cfg.quietHoursEnabled),
+            quietHoursStart = json.optString("quietHoursStart", cfg.quietHoursStart),
+            quietHoursEnd = json.optString("quietHoursEnd", cfg.quietHoursEnd),
+            pocketTouchShieldEnabled = json.optBoolean("pocketTouchShieldEnabled", cfg.pocketTouchShieldEnabled),
+            chargingTargetPercent = json.optInt("chargingTargetPercent", cfg.chargingTargetPercent),
+            voiceMemoEnabled = json.optBoolean("voiceMemoEnabled", cfg.voiceMemoEnabled),
+            qrGeneratorEnabled = json.optBoolean("qrGeneratorEnabled", cfg.qrGeneratorEnabled),
+            atomicIntentPillsEnabled = json.optBoolean("atomicIntentPillsEnabled", cfg.atomicIntentPillsEnabled),
+            hardwareTilesEnabled = json.optBoolean("hardwareTilesEnabled", cfg.hardwareTilesEnabled),
+            stepCounterEnabled = json.optBoolean("stepCounterEnabled", cfg.stepCounterEnabled),
+            dailyStepGoal = json.optInt("dailyStepGoal", cfg.dailyStepGoal),
+            dockedStandbyClockEnabled = json.optBoolean("dockedStandbyClockEnabled", cfg.dockedStandbyClockEnabled),
+            quickNearbyShareEnabled = json.optBoolean("quickNearbyShareEnabled", cfg.quickNearbyShareEnabled),
+            torchStrengthEnabled = json.optBoolean("torchStrengthEnabled", cfg.torchStrengthEnabled),
+            temporaryDragToSideEnabled = json.optBoolean("temporaryDragToSideEnabled", cfg.temporaryDragToSideEnabled),
+            ambientAutoContrastEnabled = json.optBoolean("ambientAutoContrastEnabled", cfg.ambientAutoContrastEnabled)
+        )
+    }
+
+    private fun encodeDeepProfiles(profiles: List<AppDeepProfile>): String = JSONArray().apply {
+        profiles.forEach { p -> put(JSONObject().put("pkg", p.packageName).put("presentation", p.presentationMode.name)
+            .put("notification", p.notificationPolicy.name).put("priority", p.priorityWeight)
+            .put("collapse", p.customCollapseSeconds.toDouble()).put("accent", p.customAccentHex ?: JSONObject.NULL)
+            .put("renderer", p.rendererOverride?.name ?: JSONObject.NULL).put("mute", p.suppressSoundEffects)
+            .put("dailyLimit", p.dailyLimitMinutes)) }
+    }.toString()
+
+    private fun decodeDeepProfiles(raw: String?): List<AppDeepProfile> = runCatching {
+        val a = JSONArray(raw ?: "[]")
+        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { j ->
+            val pkg = j.optString("pkg").takeIf(String::isNotBlank) ?: return@let null
+            AppDeepProfile(pkg, enumValue(j.optString("presentation"), AppPresentationMode.NORMAL_ICON),
+                enumValue(j.optString("notification"), AppNotifPolicy.NORMAL), j.optInt("priority", 50),
+                j.optDouble("collapse", -1.0).toFloat(), if (j.isNull("accent")) null else j.optLong("accent"),
+                if (j.isNull("renderer")) null else enumValue(j.optString("renderer"), RendererMode.SMOOTH), j.optBoolean("mute", false), j.optInt("dailyLimit", 0))
+        } }
     }.getOrDefault(emptyList())
 
     private inline fun <reified T : Enum<T>> enumValue(value: String?, fallback: T): T =
